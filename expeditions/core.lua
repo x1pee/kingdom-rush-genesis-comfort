@@ -1,4 +1,4 @@
-local R={pack={},failed={},version="0.2.1"}
+local R={pack={},failed={},version="0.2.2"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil

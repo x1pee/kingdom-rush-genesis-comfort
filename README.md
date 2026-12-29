@@ -1,10 +1,10 @@
-# Kingdom Rush Genesis Comfort 1.1.0
+# Kingdom Rush Genesis Comfort 1.1.1
 
 A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Tested with v3.00.018 at 3440 × 1440. It uses the game's own Lua extension point, UI textures and localized balance data.
 
 ## Expeditions beta
 
-[Download Expeditions 0.2.1 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.2.1.zip) · [Install and play](expeditions/README.md)
+[Download Expeditions 0.2.2 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.2.2.zip) · [Install and play](expeditions/README.md)
 
 An optional campaign overhaul with separate save profiles and a Russian interface. Extract the complete archive to install it. For the standalone Comfort mod, use the root Lua file and the steps below.
 
@@ -46,3 +46,5 @@ Launch normally. The mod fits a borderless window to your display, enables VSync
 ## Removal
 
 Close the game, remove `GenesisComfort.lua`, and restore your backed-up settings. Keep your current save slots to retain progress.
+
+Version 1.1.1 leaves an 8-pixel desktop margin on each side of the borderless window to avoid full-output window coverage. VSync stays enabled. To restore edge-to-edge, create an empty `ComfortEdgeToEdge.txt` in the active game profile and relaunch.

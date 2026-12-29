@@ -1,4 +1,4 @@
--- Genesis Comfort 1.1.0 | Windows / Kingdom Rush Genesis 3.00.018
+-- Genesis Comfort 1.1.1 | Windows / Kingdom Rush Genesis 3.00.018
 local mod = {}
 local script_name = "GenesisComfort"
 
@@ -1413,6 +1413,15 @@ local function set_borderless_video()
         width, height = desktop_width, desktop_height
     end
 
+    -- Leave desktop pixels outside the window so it does not cover the output.
+    -- Some display setups flicker during fullscreen-sized presentation.
+    local inset = 0
+    if desktop_width and desktop_height and desktop_width >= 800 and desktop_height >= 600
+        and not love.filesystem.isFile("ComfortEdgeToEdge.txt") then
+        inset = 8
+        width, height = width - 2 * inset, height - 2 * inset
+    end
+
     local options = {
         display = display,
         fullscreen = false,
@@ -1424,13 +1433,13 @@ local function set_borderless_video()
         highdpi = flags.highdpi,
     }
     local present_w, present_h = window.getMode()
-    if flags.fullscreen or not flags.borderless or not flags.vsync
+    if flags.fullscreen or not flags.borderless or flags.vsync ~= true
         or present_w ~= width or present_h ~= height then
         local set_mode = window.updateMode or window.setMode
         if not set_mode(width, height, options) then return end
     end
     local px, py, screen = window.getPosition()
-    if px ~= 0 or py ~= 0 or screen ~= display then window.setPosition(0, 0, display) end
+    if px ~= inset or py ~= inset or screen ~= display then window.setPosition(inset, inset, display) end
 
     local render_width, render_height = love.graphics.getDimensions()
     main.params.width, main.params.height = render_width, render_height
@@ -1445,7 +1454,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.2.1"}
+local R={pack={},failed={},version="0.2.2"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil

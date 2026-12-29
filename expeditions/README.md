@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.2.1
+# Genesis Expeditions 0.2.2
 
 A separate, optional campaign overhaul for the Windows version of Kingdom Rush Genesis **3.00.018**. The in-game additions are in Russian. This beta includes a full campaign balance pass, two new maps and seven alternative missions. No story or encounter details below.
 
 ## Install on Windows
 
-1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.2.1.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
+1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.2.2.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
 2. Launch your own copy of the game at least once, create a save slot, then close the game. Keep a backup of your saves.
 3. In PowerShell, run the following command from this directory. Substitute the folder containing the game executable.
 
@@ -48,3 +48,4 @@ python -B -X utf8 arsenal/test_contracts.py "<game directory>"
 The optional Windows harness in `qa.py` uses a temporary identity, a private desktop and muted audio. Set `GENESIS_DIR` to the game directory. The input probes use 3440 × 1440, the stock keyboard layout and the Comfort profile settings. For a basic control check run `python -B -X utf8 qa.py fieldRelease tests/field 3 135000 3` with the matching starting economy. Logs and screenshots are local. Never publish saved games or profile configuration.
 
 This independent mod requires a copy of the game. No game executable, original game archive, ripped artwork or audio is included. The two new background paintings were generated with OpenAI image tools. Roads, character animation and combat effects are drawn at runtime.
+Version 0.2.2 uses Comfort 1.1.1 video behavior. The previous technical report covers Expeditions 0.2.1.
