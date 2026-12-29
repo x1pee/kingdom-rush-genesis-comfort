@@ -1,4 +1,4 @@
-# Kingdom Rush Genesis Comfort 1.0.0
+# Kingdom Rush Genesis Comfort 1.1.0
 
 A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Tested with v3.00.018 at 3440 × 1440. It uses the game's own Lua extension point, UI textures and localized balance data.
 
@@ -24,16 +24,17 @@ A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Tested with v3.00.0
 ["key_wave_info"] = "i";
 ```
 
-Launch normally. The mod fits a borderless window to your display, enables VSync and saves a 200 FPS target. Actual frame rate depends on your display and system.
+Launch normally. The mod fits a borderless window to your display, enables VSync and saves a 200 FPS target. Actual frame rate depends on your display and system. On ultrawide displays the loading and main menu backgrounds expand to cover the viewport. The top and bottom of the artwork may be cropped. Controls and logos keep their original scale.
 
 ## In battle
 
 - Press **1** or **2** to select a hero without moving the camera. Tap the same key again to deselect. Holding a key does not toggle the selection repeatedly.
-- Left-click the ground to move. Right-click the ground to stop on enemy contact. Right-click an enemy to prioritize it while the game permits the attack.
-- To plot a route, give a hero a regular move order, then **Shift + left-click** each additional ground destination. Add up to 12 points. The gold diamond marks the current leg, green diamonds mark the next stops. The route continues when you deselect the hero. An accepted new move or attack order replaces the route.
+- Click the battlefield with the left button to clear your selection without cancelling the current order. Right-click the ground to move directly to a point. Right-click an enemy to prioritize it with a hero.
+- Press **S** (Russian **Ы**) to cancel movement, queued waypoints and pursuit. A hero prioritizes the nearest eligible enemy already in range. Reinforcements stop as a squad and resume normal combat.
+- To plot a route, give a hero a regular move order, then **Shift + right-click** each additional ground destination. Add up to 12 points. The gold diamond marks the current leg, green diamonds mark the next stops. The route continues when you deselect the hero. An accepted new move or attack order replaces the route.
 - **3** through **9** toggle selection of living reinforcement squads. Their numbers appear beside the summoning ability. Right-click to move the squad. Shift routes apply to heroes only.
 - Use **Q**, **W** and **E** for unlocked powers. **F** starts a wave and **I** opens wave information.
-- Hover over an attack, skill or talent in the hero panel for its description and numeric effects. The panel uses the game's own skill frames, portrait, stat widgets and localized text. It shows cooldowns, locked skills and passive effects. The green ellipse shows engagement range. The red marker identifies a priority target.
+- Hover over an attack, skill or talent in the hero panel for its description and numeric effects. The panel uses the game's own skill frames, portrait, stat widgets and localized text. It shows cooldowns, locked skills and passive effects. Green marks the outer range of the basic attack. For heroes with a minimum firing distance, a gold inner ellipse marks the near limit of ranged attacks. Hover over the sword for melee reach. The red marker identifies a priority target.
 - Power tooltips show base effects and the live cooldown countdown. The FPS readout measures rendered frames in battle.
 
 ## Removal

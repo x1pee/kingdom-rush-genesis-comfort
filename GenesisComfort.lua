@@ -1,4 +1,4 @@
--- Genesis Comfort 1.0.0 | Windows / Kingdom Rush Genesis 3.00.018
+-- Genesis Comfort 1.1.0 | Windows / Kingdom Rush Genesis 3.00.018
 local mod = {}
 local script_name = "GenesisComfort"
 
@@ -272,18 +272,60 @@ local function advance_routes(game, store)
     end
 end
 
+-- Cancel locomotion without disabling the game's normal attack logic.
+-- The stop command never follows an enemy beyond acquisition range.
+local function stop_unit(game, unit)
+    game.comfort_orders[unit], game.comfort_routes[unit] = nil, nil
+    hold_position(unit)
+    if not unit.hero then return end
+    local nearest, best
+    for id, enemy in pairs(game.store.entities) do
+        if enemy_alive(enemy) then
+            local dx, dy = enemy.pos.x - unit.pos.x, (enemy.pos.y - unit.pos.y) / 0.7
+            local dist = dx*dx + dy*dy
+            if (not best or dist < best) and contact(game, unit, { only = { [id] = enemy } }) then
+                nearest, best = enemy, dist
+            end
+        end
+    end
+    if nearest then
+        game.comfort_orders[unit] = {
+            next_check = 0, target = nearest, only = { [nearest.id] = nearest },
+            holding = true, stationary = true,
+        }
+    end
+end
+
+local function stop_selected(game)
+    local gui = game.game_gui
+    local unit = gui.selected_entity
+    if not can_move(unit) then return end
+    if unit.hero and gui.mode == GUI_MODE_RALLY_HERO then
+        stop_unit(game, unit)
+    elseif unit.reinforcement and gui.mode == GUI_MODE_RALLY_RE then
+        local group = unit.reinforcement.squad_id
+        for _, other in pairs(game.store.entities) do
+            if (other == unit or (group and other.reinforcement and other.reinforcement.squad_id == group))
+                and can_move(other) then stop_unit(game, other) end
+        end
+    else
+        return
+    end
+    return true
+end
+
 local function attack_order(game, ctx)
     local gui = game.game_gui
     local unit = gui.selected_entity
     local x, y = gui:s2g(ctx)
     local enemy = gui:entity_at_pos(x, y, 0, enemy_alive)
-    local order = { next_check = 0, target = enemy }
-    if enemy then order.only = { [enemy.id] = enemy } end
+    if not enemy then return ground_order(game, ctx, gui.q_can_set_hero_rally) end
+    local order = { next_check = 0, target = enemy, only = { [enemy.id] = enemy } }
     if contact(game, unit, order) then
         if not unit.motion or not unit.motion.arrived or unit.nav_rally.new then hold_position(unit) end
         order.holding = true
     else
-        if enemy then ctx.x, ctx.y = gui:g2s(enemy.pos) end
+        ctx.x, ctx.y = gui:g2s(enemy.pos)
         local _, accepted = ground_order(game, ctx, gui.q_can_set_hero_rally)
         if not accepted then return true end
     end
@@ -307,9 +349,9 @@ local function update_orders(game)
                 hold_position(unit)
                 order.holding = true
             end
-            if order.holding and not target then
-                game.comfort_orders[unit] = nil
-            elseif target and (not order.retry or store.tick_ts > order.retry) then
+            if order.stationary then
+                if not contact(game, unit, order) then game.comfort_orders[unit] = nil end
+            elseif not order.retry or store.tick_ts > order.retry then
                 local radius = range_of(unit)
                 if radius and not U.is_inside_ellipse(target.pos, unit.pos, radius + 4)
                     and (order.holding or not U.is_inside_ellipse(target.pos, unit.nav_rally.center, 36)) then
@@ -324,11 +366,25 @@ local function update_orders(game)
                     end
                     order.retry = store.tick_ts + 0.55
                 end
-            elseif not target and unit.motion and unit.motion.arrived and not unit.nav_rally.new then
-                game.comfort_orders[unit] = nil
             end
         end
     end
+end
+
+-- Cache a unit annulus per minimum/maximum ratio, independent of zoom.
+local rings = {}
+local function range_ring(ratio)
+    if rings[ratio] then return rings[ratio] end
+    local points = {}
+    for i = 0, 100 do
+        local angle = math.pi * 2 * i / 100
+        local c, s = math.cos(angle), math.sin(angle)
+        points[#points+1] = {c, s, 0, 0, 255, 255, 255, 255}
+        points[#points+1] = {c*ratio, s*ratio, 0, 0, 255, 255, 255, 255}
+    end
+    local mesh = love.graphics.newMesh(points, "strip", "static")
+    rings[ratio] = mesh
+    return mesh
 end
 
 local function draw_range(game)
@@ -339,15 +395,29 @@ local function draw_range(game)
     local radius = range_of(unit)
     if not radius or radius <= 0 then return end
     local x, y = gui:g2s(unit.pos)
-    local rx = radius * game.game_scale * game.camera.zoom
-    -- Enemy queries in this game use the same 0.7 vertical projection.
+    local shot = basic_shot(unit)
+    local inner = shot and shot.min_range or 0
+    local edge = gui:g2s({x = unit.pos.x + radius, y = unit.pos.y})
+    local rx = math.abs(edge - x)
+    -- Gameplay queries use an ellipse, including the minimum firing distance.
     local ry = rx * 0.7
     local g = love.graphics
     g.push("all")
     g.origin()
     g.setShader()
     g.setColor(80, 234, 117, 23)
-    g.ellipse("fill", x, y, rx, ry, 112)
+    if inner > 0 and inner < radius then
+        local ix, iy = rx * inner / radius, ry * inner / radius
+        g.draw(range_ring(inner/radius), x, y, 0, rx, ry)
+        g.setColor(80, 46, 11, 150)
+        g.setLineWidth(4)
+        g.ellipse("line", x, y, ix, iy, 80)
+        g.setColor(255, 217, 105, 235)
+        g.setLineWidth(2)
+        g.ellipse("line", x, y, ix, iy, 80)
+    else
+        g.ellipse("fill", x, y, rx, ry, 112)
+    end
     g.setLineWidth(4)
     g.setColor(17, 74, 34, 112)
     g.ellipse("line", x, y, rx, ry, 112)
@@ -425,8 +495,9 @@ local function order_selected(game, x, y)
     if not hero and not squad then return false end
     local ctx = battle_point(game, x, y)
     if not ctx then return false end
-    if hero and attack_order(game, ctx) then return true end
-    return ground_order(game, ctx, hero and gui.q_can_set_hero_rally or gui.q_can_set_re_rally)
+    if squad then return ground_order(game, ctx, gui.q_can_set_re_rally) end
+    if love.keyboard.isDown("lshift", "rshift") then return add_waypoint(game, unit, ctx) end
+    return attack_order(game, ctx)
 end
 
 local function bind_battle(game)
@@ -449,8 +520,12 @@ local function bind_battle(game)
 
     function gui:keypressed(key, is_repeat, ...)
         if keypress(self, key, is_repeat, ...) then return true end
-        if type(key) ~= "string" or not key:match("^[1-9]$")
-            or not active() or not can_select_units(self) then return end
+        if type(key) ~= "string" or not active() or not can_select_units(self) then return end
+        if key == "s" or key == "ы" or key == "Ы" then
+            if is_repeat then return self.mode == GUI_MODE_RALLY_HERO or self.mode == GUI_MODE_RALLY_RE end
+            return stop_selected(game)
+        end
+        if not key:match("^[1-9]$") then return end
 
         if key == "1" or key == "2" then
             if is_repeat then return true end
@@ -494,24 +569,19 @@ local function bind_battle(game)
             return
         end
         local unit = self.selected_entity
-        if button == 1 and not is_touch and active() and self.mode == GUI_MODE_RALLY_HERO
-            and can_move(unit) and unit.hero then
+        if button == 1 and not is_touch and active() and can_move(unit) and
+            ((self.mode == GUI_MODE_RALLY_HERO and unit.hero) or
+            (self.mode == GUI_MODE_RALLY_RE and unit.reinforcement)) then
             -- Let KWindow and TouchView reject HUD clicks, pans and drags first.
             -- Only intercept the ensuing map click for this exact selection.
             local ism = require("klove.input_state_machine")
             local click = ism.proc_click
             local function on_map(input, mode, btn, sx, sy)
-                if mode == GUI_MODE_RALLY_HERO and btn == 1 and gui.selected_entity == unit then
-                    local ctx = { x = sx, y = sy, from_mouse = true, button = "click1" }
-                    local target = gui:entity_at_pos(gui:s2g(ctx))
-                    if target and target ~= unit and (target.tower or target.hero) then
-                        gui.c_deselect()
-                        return click(input, gui.mode, btn, sx, sy)
-                    end
-                    if love.keyboard.isDown("lshift", "rshift") then
-                        return add_waypoint(game, unit, ctx)
-                    end
-                    return ground_order(game, ctx, gui.q_can_set_hero_rally)
+                if (mode == GUI_MODE_RALLY_HERO or mode == GUI_MODE_RALLY_RE) and btn == 1
+                    and gui.selected_entity == unit then
+                    -- A map click ends selection even when another unit is underneath.
+                    gui.c_deselect()
+                    return true
                 end
                 return click(input, mode, btn, sx, sy)
             end
@@ -947,6 +1017,13 @@ local function bind_hero_panel(game)
             local min = attack.min_range or 0
             local reach = (min > 0 and number_text(min, russian) .. "–" or "") .. number_text(attack.max_range, russian)
             text = text .. (russian and " Дальность " or " Range ") .. reach .. "."
+            if min > 0 then
+                text = text .. (russian and " Стреляет между жёлтой и зелёной границами."
+                    or " Fires between the yellow and green rings.")
+            end
+        elseif s.kind == -1 and owner.melee and owner.melee.range then
+            text = text .. (russian and " Радиус ближнего боя " or " Melee reach ")
+                .. number_text(owner.melee.range, russian) .. "."
         end
         return text
     end
@@ -1280,6 +1357,53 @@ local function bind_hero_panel(game)
     end
 end
 
+-- Only the painted scenery needs to cover an ultrawide viewport. Controls,
+-- type and the logo stay in the game's original coordinate system.
+local function fit_scenery()
+    local g = love.graphics
+    local window = KWindow
+    if not window or not window.draw then return end
+    local draw = window.draw
+    local function fit(view, factor)
+        if not view or view._comfort_fitted then return end
+        local paint = view.draw
+        view._comfort_fitted = true
+        function view:draw(...)
+            g.push()
+            g.scale(factor, factor)
+            paint(self, ...)
+            g.pop()
+        end
+    end
+    function window:draw(...)
+        local loading = package.loaded.screen_loading
+        local slots = package.loaded.screen_slots
+        if not self._comfort_wide and self.size and self.size.y > 0 then
+            local aspect = self.size.x / self.size.y
+            if aspect > 16/9 + 0.005 then
+                if type(loading) == "table" and self == loading.window then
+                    local scene = self:ci("group_loading_desktop")
+                    if scene then
+                        fit(scene, aspect / (16/9) * 1.006)
+                        self._comfort_wide = true
+                    end
+                elseif type(slots) == "table" and self == slots.window then
+                    local scene = self:ci("bg_exo_animations")
+                    if scene then
+                        fit(scene, aspect / (16/9) * 1.015)
+                        for _, id in ipairs({"image_black_gradient_left", "image_black_gradient_right"}) do
+                            local edge = self:ci(id)
+                            if edge then edge.hidden = true end
+                        end
+                        self._comfort_wide = true
+                    end
+                end
+            end
+        end
+        return draw(self, ...)
+    end
+end
+
 local function set_borderless_video()
     local window = love.window
     local width, height, flags = window.getMode()
@@ -1299,9 +1423,14 @@ local function set_borderless_video()
         msaa = flags.msaa,
         highdpi = flags.highdpi,
     }
-    local set_mode = window.updateMode or window.setMode
-    if not set_mode(width, height, options) then return end
-    window.setPosition(0, 0, display)
+    local present_w, present_h = window.getMode()
+    if flags.fullscreen or not flags.borderless or not flags.vsync
+        or present_w ~= width or present_h ~= height then
+        local set_mode = window.updateMode or window.setMode
+        if not set_mode(width, height, options) then return end
+    end
+    local px, py, screen = window.getPosition()
+    if px ~= 0 or py ~= 0 or screen ~= display then window.setPosition(0, 0, display) end
 
     local render_width, render_height = love.graphics.getDimensions()
     main.params.width, main.params.height = render_width, render_height
@@ -1322,6 +1451,7 @@ function mod:init()
     set_borderless_video()
     local game = require("game")
     local signal = require("hump.signal")
+    fit_scenery()
     preserve_mod_setting()
     bind_targeting(game)
     signal.register("game-start", function()
