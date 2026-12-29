@@ -1,4 +1,4 @@
-# Kingdom Rush Genesis Comfort
+# Kingdom Rush Genesis Comfort 1.0.0
 
 A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Tested with v3.00.018 at 3440 × 1440. It uses the game's own Lua extension point, UI textures and localized balance data.
 
@@ -28,11 +28,13 @@ Launch normally. The mod fits a borderless window to your display, enables VSync
 
 ## In battle
 
-- Select a hero with **1** or **2**. Repeated presses preserve the camera position.
+- Press **1** or **2** to select a hero without moving the camera. Tap the same key again to deselect. Holding a key does not toggle the selection repeatedly.
 - Left-click the ground to move. Right-click the ground to stop on enemy contact. Right-click an enemy to prioritize it while the game permits the attack.
-- **3** through **9** select living reinforcement squads in their assigned slots. The available keys appear beside the summoning ability. Right-click to move the squad.
+- To plot a route, give a hero a regular move order, then **Shift + left-click** each additional ground destination. Add up to 12 points. The gold diamond marks the current leg, green diamonds mark the next stops. The route continues when you deselect the hero. An accepted new move or attack order replaces the route.
+- **3** through **9** toggle selection of living reinforcement squads. Their numbers appear beside the summoning ability. Right-click to move the squad. Shift routes apply to heroes only.
 - Use **Q**, **W** and **E** for unlocked powers. **F** starts a wave and **I** opens wave information.
-- Hover over a hero attack, skill or talent for its description and numeric effects. The panel shows cooldowns, locked skills and passive effects. The green ellipse shows engagement range. The red marker identifies a priority target.
+- Hover over an attack, skill or talent in the hero panel for its description and numeric effects. The panel uses the game's own skill frames, portrait, stat widgets and localized text. It shows cooldowns, locked skills and passive effects. The green ellipse shows engagement range. The red marker identifies a priority target.
+- Power tooltips show base effects and the live cooldown countdown. The FPS readout measures rendered frames in battle.
 
 ## Removal
 

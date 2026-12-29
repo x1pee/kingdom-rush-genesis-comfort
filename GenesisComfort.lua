@@ -1,3 +1,4 @@
+-- Genesis Comfort 1.0.0 | Windows / Kingdom Rush Genesis 3.00.018
 local mod = {}
 local script_name = "GenesisComfort"
 
@@ -77,7 +78,7 @@ local function ground_order(game, ctx, check)
     -- The query supplies pathfinding results to c_set_rally and displays
     -- invalid-target feedback itself. Keep the selection on either outcome.
     if check(ctx) then
-        game.comfort_orders[unit] = nil
+        game.comfort_orders[unit], game.comfort_routes[unit] = nil, nil
         local deselect = gui.c_deselect
         local function keep_selection(...)
             if gui.selected_entity ~= unit or select("#", ...) > 0 then
@@ -137,7 +138,11 @@ end
 local function select_summons(game, key)
     for _, group in ipairs(summon_groups(game)) do
         if group.key == key then
-            if not group.selected then as_mouse(game.game_gui.c_select_re, {}, group.unit) end
+            if group.selected then
+                game.game_gui.c_deselect()
+            else
+                as_mouse(game.game_gui.c_select_re, {}, group.unit)
+            end
             return true
         end
     end
@@ -213,6 +218,60 @@ local function hold_position(unit)
     rally.new = true
 end
 
+-- A route belongs to the unit, not the current selection. Save only world
+-- points and ask the game's pathfinder again when each leg actually starts.
+local function add_waypoint(game, unit, ctx)
+    local gui = game.game_gui
+    local route = game.comfort_routes[unit]
+    local rally = unit.nav_rally
+    if not route and (game.comfort_orders[unit] or not unit.motion or
+        (unit.motion.arrived and not rally.new)) then
+        return ground_order(game, ctx, gui.q_can_set_hero_rally)
+    end
+    if route and #route >= 12 then return true end
+    if not gui.q_can_set_hero_rally(ctx) then return true end
+    local x, y = gui:s2g(ctx)
+    local point = V.v(x, y)
+    local last = route and route[#route] or rally.pos
+    local dx, dy = last.x - x, last.y - y
+    if dx*dx + dy*dy < 4 then return true end
+    local path = require("grid_db"):find_waypoints(last, last, point, unit.nav_grid.valid_terrains)
+    if not path or #path == 0 then return true end
+    if not route then
+        route = { goal = V.v(rally.pos.x, rally.pos.y) }
+        game.comfort_routes[unit] = route
+    end
+    route[#route + 1] = point
+    return true
+end
+
+local function advance_routes(game, store)
+    for unit, route in pairs(game.comfort_routes) do
+        local rally = unit.nav_rally
+        if store.entities[unit.id] ~= unit or not can_move(unit) or not unit.motion
+            or unit.pending_removal or not rally.pos or rally.pos.x ~= route.goal.x
+            or rally.pos.y ~= route.goal.y then
+            game.comfort_routes[unit] = nil
+        elseif not rally.new and unit.motion.arrived and #(unit.nav_grid.waypoints or {}) == 0 then
+            local dx, dy = route.goal.x - unit.pos.x, route.goal.y - unit.pos.y
+            if dx*dx + dy*dy < 36 and #route == 0 then
+                game.comfort_routes[unit] = nil
+            elseif dx*dx + dy*dy < 36 then
+                local point = table.remove(route, 1)
+                local path = require("grid_db"):find_waypoints(unit.pos, rally.center, point,
+                    unit.nav_grid.valid_terrains)
+                if path and #path > 0 then
+                    unit.nav_grid.waypoints = path
+                    rally.center, rally.pos = V.v(point.x, point.y), V.v(point.x, point.y)
+                    rally.move_order, rally.new = 0, true
+                    route.goal = point
+                end
+                if not path or #path == 0 then game.comfort_routes[unit] = nil end
+            end
+        end
+    end
+end
+
 local function attack_order(game, ctx)
     local gui = game.game_gui
     local unit = gui.selected_entity
@@ -228,6 +287,7 @@ local function attack_order(game, ctx)
         local _, accepted = ground_order(game, ctx, gui.q_can_set_hero_rally)
         if not accepted then return true end
     end
+    game.comfort_routes[unit] = nil
     game.comfort_orders[unit] = order
     return true
 end
@@ -235,6 +295,7 @@ end
 local function update_orders(game)
     local store = game.store
     if not store or store.paused then return end
+    advance_routes(game, store)
     for unit, order in pairs(game.comfort_orders) do
         local target = order.target
         if not can_move(unit) or store.entities[unit.id] ~= unit or
@@ -293,6 +354,33 @@ local function draw_range(game)
     g.setLineWidth(2)
     g.setColor(143, 255, 139, 218)
     g.ellipse("line", x, y, rx, ry, 112)
+    local route = game.comfort_routes[unit]
+    if route then
+        local px, py = x, y
+        for i = 0, #route do
+            local tx, ty = gui:g2s(i == 0 and route.goal or route[i])
+            local dx, dy = tx - px, ty - py
+            local n = math.min(100, math.floor(math.sqrt(dx*dx + dy*dy) / 17))
+            for j = 1, n - 1 do
+                local cx, cy = px + dx*j/n, py + dy*j/n
+                g.setColor(26, 44, 38, 168)
+                g.circle("fill", cx, cy, 3.2, 8)
+                g.setColor(203, 255, 155, 238)
+                g.circle("fill", cx, cy, 1.8, 8)
+            end
+            px, py = tx, ty
+        end
+        -- Draw the current leg last, even if the route doubles back on itself.
+        for i = #route, 0, -1 do
+            local tx, ty = gui:g2s(i == 0 and route.goal or route[i])
+            local size = i == 0 and 11 or 9
+            g.setColor(38, 40, 30, 238)
+            g.polygon("fill", tx,ty-size, tx+size-1,ty, tx,ty+size, tx-size+1,ty)
+            size = size - 3
+            if i == 0 then g.setColor(255, 189, 48) else g.setColor(161, 248, 127) end
+            g.polygon("fill", tx,ty-size, tx+size-1,ty, tx,ty+size, tx-size+1,ty)
+        end
+    end
     local order = game.comfort_orders[unit]
     local target = order and order.target
     if enemy_alive(target) then
@@ -309,7 +397,7 @@ local function draw_range(game)
 end
 
 local function bind_orders(game)
-    game.comfort_orders, game.comfort_squad_keys = {}, {}
+    game.comfort_orders, game.comfort_squad_keys, game.comfort_routes = {}, {}, {}
     local gui = game.game_gui
     if not gui.comfort_update then
         gui.comfort_update = gui.update
@@ -368,10 +456,11 @@ local function bind_battle(game)
             if is_repeat then return true end
             local idx = tonumber(key)
             local ctx = { from_keys = true, key = key }
-            if self.q_is_hero_active_idx(ctx, idx) and not self.q_is_hero_selected_idx(ctx, idx) then
+            if self.q_is_hero_selected_idx(ctx, idx) then
+                self.c_deselect()
+            elseif self.q_is_hero_active_idx(ctx, idx) then
                 as_mouse(self.c_select_hero_idx, ctx, idx)
             end
-            -- Returning true stops the director's normal toggle on a second tap.
             return true
         end
         if is_repeat then return state.summon_key == key end
@@ -418,6 +507,9 @@ local function bind_battle(game)
                     if target and target ~= unit and (target.tower or target.hero) then
                         gui.c_deselect()
                         return click(input, gui.mode, btn, sx, sy)
+                    end
+                    if love.keyboard.isDown("lshift", "rshift") then
+                        return add_waypoint(game, unit, ctx)
                     end
                     return ground_order(game, ctx, gui.q_can_set_hero_rally)
                 end
@@ -514,12 +606,14 @@ local function tooltip_renderer(gui)
         g.scale(scale, scale)
         g.setShader()
         g.setFont(font)
-        g.setColor(15, 13, 23, 249)
-        g.rectangle("fill", -2, -2, width + 4, height + 5, 6)
-        g.setColor(151, 129, 99)
-        g.rectangle("fill", 0, 0, width, height, 5)
-        g.setColor(34, 30, 45, 255)
-        g.rectangle("fill", 1, 1, width - 2, height - 2, 4)
+        g.setColor(17, 15, 25)
+        g.rectangle("fill", -2, -2, width + 4, height + 5, 7)
+        g.setColor(114, 100, 113)
+        g.rectangle("fill", 0, 0, width, height, 6)
+        g.setColor(226, 190, 126)
+        g.rectangle("fill", 0, 0, width, height-2, 6)
+        g.setColor(36, 33, 48)
+        g.rectangle("fill", 1.5, 1.5, width - 3, height - 4.5, 5)
         local function print_line(text, px, py, size, max_width)
             local factor = size / font:getHeight()
             if max_width then factor = math.min(factor, max_width / math.max(1, font:getWidth(text))) end
@@ -729,10 +823,17 @@ local function bind_hero_panel(game)
         local sheet = g.newImage(path .. "room_tower-1.dds")
         local w, h = sheet:getDimensions()
         local art = { sheet = sheet }
+        local rims = {
+            room_tower_image_equipped_slot_frame_ = "steel",
+            room_tower_image_equipped_slot_frame_disabled_ = "disabled",
+            room_tower_image_equipped_slot_frame_ult_ = "gold",
+            room_tower_image_frame_special_skill_ = "talent",
+            room_tower_image_frame_special_skill_ulti_ = "glow",
+        }
         for key, frame in pairs(frames) do
-            if key:match("^hero_%w+_skill_icon_%d%d$") and frame.a_name == "room_tower-1.dds" then
+            if (rims[key] or key:match("^hero_%w+_skill_icon_%d%d$")) and frame.a_name == "room_tower-1.dds" then
                 local q = frame.f_quad
-                art[key] = { quad = g.newQuad(q[1], q[2], q[3], q[4], w, h), w = q[3], h = q[4] }
+                art[rims[key] or key] = { quad = g.newQuad(q[1], q[2], q[3], q[4], w, h), w = q[3], h = q[4] }
             end
         end
         return art
@@ -741,7 +842,7 @@ local function bind_hero_panel(game)
         local ok, art = pcall(load_art)
         hero_art = ok and art or {}
     end
-    local font = gui.comfort_font
+    local font = require("klove.font_db"):f("hud", 40) or gui.comfort_font
     local russian = gui.locale_at_requirement == "ru"
     local names = { "skill_a", "skill_b", "skill_c", "ultimate", "talent_1", "talent_2" }
     -- In Genesis the spell slot and the index in timed_attacks need not coincide.
@@ -756,8 +857,8 @@ local function bind_hero_panel(game)
     local osnir_sources = { [1] = "walk_attack", [3] = "stampede", [4] = "ulti" }
     local slots, owner, span = {}, nil, 0
     local function add(kind, group, skill, attack, key, time_key)
-        if #slots > 0 and slots[#slots].group ~= group then span = span + 6 end
-        local pitch = group == 2 and 36 or 31
+        if #slots > 0 and slots[#slots].group ~= group then span = span + 10 end
+        local pitch = group == 2 and 46 or 40
         slots[#slots + 1] = {
             kind = kind, group = group, skill = skill, attack = attack, key = key,
             time_key = time_key, x = span + pitch / 2, width = pitch - 3,
@@ -850,6 +951,75 @@ local function bind_hero_panel(game)
         return text
     end
 
+    -- The stock portrait, bars, name and stat widgets are drawn over this plate.
+    -- Keep all geometry in infobar coordinates so the game handles UI scaling.
+    local top, bottom, row = -48, 65, -22
+    local function plate(x, y, w, h, cut)
+        g.polygon("fill", x+cut,y, x+w-cut,y, x+w,y+cut, x+w,y+h-cut,
+            x+w-cut,y+h, x+cut,y+h, x,y+h-cut, x,y+cut)
+    end
+    local function rivet(x, y)
+        g.setColor(19, 17, 26)
+        g.circle("fill", x, y+0.6, 3.2, 10)
+        g.setColor(166, 115, 61)
+        g.circle("fill", x, y, 2.4, 10)
+        g.setColor(255, 226, 145)
+        g.circle("fill", x-0.4, y-0.8, 1.5, 10)
+    end
+    local function shell(w)
+        local l, t, h = -5, top, bottom-top
+        w = w+10
+        g.setColor(17, 11, 24, 132)
+        plate(l-1, t+3, w+2, h+1, 13)
+        g.setColor(18, 14, 24)
+        plate(l, t, w, h, 12)
+        g.setColor(76, 67, 87)
+        plate(l+2, t+2, w-4, h-4, 11)
+        g.setColor(207, 204, 223)
+        plate(l+2, t+2, w-4, h-10, 10)
+        g.setColor(127, 123, 151)
+        plate(l+3, t+4, w-6, h-10, 9)
+        g.setColor(27, 21, 33)
+        plate(l+6, t+6, w-12, h-13, 7)
+        g.setColor(50, 48, 65)
+        plate(l+7, t+8, w-14, h-16, 6)
+        g.setColor(56, 53, 71)
+        g.rectangle("fill", l+7, 3, w-14, 26)
+        g.setColor(67, 63, 80)
+        g.rectangle("fill", l+7, 3, w-14, 3)
+        g.setColor(24, 21, 33)
+        g.rectangle("fill", l+12, bottom-10, w-24, 2)
+        g.setColor(37, 34, 48)
+        plate(l+7, t+8, w-14, -t-3, 5)
+        -- Inset brass fillet between the skill sockets and the portrait.
+        g.setColor(25, 19, 26)
+        g.rectangle("fill", l+6, 0, w-12, 4)
+        g.setColor(153, 94, 40)
+        g.rectangle("fill", l+6, 1, w-12, 2)
+        g.setColor(248, 192, 97)
+        g.rectangle("fill", l+7, 1, w-14, 1)
+        for i = 0, 1 do
+            g.push()
+            g.translate(i == 0 and l or l+w, t)
+            if i == 1 then g.scale(-1, 1) end
+            g.setColor(34, 24, 24)
+            g.polygon("fill", 0,12, 12,0, 33,0, 25,8, 14,8, 8,14)
+            g.polygon("fill", 0,12, 8,14, 8,28, 0,23)
+            g.setColor(159, 87, 30)
+            g.polygon("fill", 1,13, 13,1, 30,1, 24,7, 13,7, 7,13)
+            g.polygon("fill", 1,13, 7,13, 7,26, 1,22)
+            g.setColor(248, 176, 55)
+            g.polygon("fill", 1,13, 13,1, 30,1, 24,5, 12,5, 5,12)
+            g.polygon("fill", 1,13, 5,12, 5,24, 1,22)
+            g.setColor(255, 235, 143)
+            g.polygon("fill", 2,12.5, 13,1, 13,3, 2,15)
+            g.polygon("fill", 13,1, 29,1, 26,3, 13,3)
+            rivet(8, 9)
+            if i == 1 then rivet(9, h-12) end
+            g.pop()
+        end
+    end
+
     local function show_skill(view, s, x, now)
         local left, cd = timing(s, now)
         local title, body, status, stat
@@ -879,7 +1049,7 @@ local function bind_hero_panel(game)
         end
         stat = stat or cooldown_text(cd or s.attack.cooldown, russian)
         status = status or remaining_text(left, russian)
-        gui.comfort_tooltip(view, x, -42, title, body, stat, status)
+        gui.comfort_tooltip(view, x, top-1, title, body, stat, status)
     end
 
     local function label(str, x, y, height, limit)
@@ -896,114 +1066,210 @@ local function bind_hero_panel(game)
         g.polygon("fill", x-r,y, x-w,y-h, x+w,y-h, x+r,y, x+w,y+h, x-w,y+h)
     end
     local function weapon(x, y, ranged)
+        g.push()
+        g.translate(x, y)
+        g.rotate(math.pi/4)
+        g.setColor(17, 18, 31)
         if ranged then
-            -- Arrow with bronze fletching and a cold steel head.
-            g.setColor(245, 193, 91)
-            g.setLineWidth(2.2)
-            g.line(x-7,y+7, x+5,y-5)
-            g.polygon("fill", x-9,y+6, x-4,y+1, x-4,y+4, x-9,y+9)
-            g.polygon("fill", x-9,y+9, x-4,y+4, x-1,y+4, x-6,y+9)
-            g.setColor(246, 254, 255)
-            g.polygon("fill", x+9,y-9, x+5,y+1, x+2,y-2, x-1,y-5)
-            g.setColor(108, 189, 215)
-            g.polygon("fill", x+9,y-9, x+5,y+1, x+2,y-2)
+            g.polygon("fill", 0,-13, 6,-2, 0,-3, -6,-2)
+            g.rectangle("fill", -2,-5,4,16)
+            g.polygon("fill", 0,3, 5,7, 5,12, 0,10, -5,12, -5,7)
+            g.setColor(195, 72, 39)
+            g.polygon("fill", -4,7, 0,4, 4,7, 4,11, 0,9, -4,11)
+            g.setColor(254, 162, 51)
+            g.polygon("fill", -4,7, 0,4, 0,9, -4,11)
+            g.setColor(255, 225, 133)
+            g.rectangle("fill", -1,-6,2,16)
+            g.setColor(249, 253, 255)
+            g.polygon("fill", 0,-12, 4.6,-3.6, 0,-5, -4.6,-3.6)
+            g.setColor(98, 188, 226)
+            g.polygon("fill", 0,-12, 4.6,-3.6, 0,-5)
         else
-            g.setColor(251, 250, 225)
-            g.polygon("fill", x-6,y+2, x+4,y-8, x+9,y-9, x+8,y-4, x-2,y+6)
-            g.setColor(119, 178, 210)
-            g.polygon("fill", x-4,y+4, x+9,y-9, x+8,y-4, x-2,y+6)
-            g.setColor(228, 140, 47)
-            g.setLineWidth(2.5)
-            g.line(x-4,y+4, x-8,y+8)
-            g.setColor(255, 214, 106)
-            g.line(x-8,y, x,y+8)
-            g.circle("fill", x-8,y+8, 1.8, 8)
+            g.polygon("fill", 0,-14, 4,-9, 4,5, -4,5, -4,-9)
+            g.rectangle("fill", -7,2,14,4.5,1.3)
+            g.rectangle("fill", -2,6,4,6)
+            g.circle("fill", 0,10.7,2.7,10)
+            g.setColor(241, 252, 255)
+            g.polygon("fill", 0,-12.5, 3,-8, 3,4, -3,4, -3,-8)
+            g.setColor(132, 197, 232)
+            g.polygon("fill", 0,-12.5, 3,-8, 3,4, 0,4)
+            g.setColor(56, 111, 160)
+            g.rectangle("fill", 0,-6,1.2,9)
+            g.setColor(181, 85, 32)
+            g.rectangle("fill", -1.3,5,2.6,6)
+            g.setColor(246, 165, 37)
+            g.polygon("fill", -6,3, 0,4, 6,3, 6,5, 0,6.6, -6,5)
+            g.circle("fill", 0,10.7,1.9,10)
+            g.setColor(255, 243, 145)
+            g.rectangle("fill", -5.8,3.4,11.6,1.2)
+            g.circle("fill", -0.5,10.1,0.9,8)
+            g.setColor(188, 35, 38)
+            g.circle("fill", 0,4.7,1.5,10)
         end
+        g.pop()
+    end
+    local function sprite(pic, cx, cy, width)
+        local f = width / pic.w
+        g.draw(hero_art.sheet, pic.quad, cx, cy, 0, f, f, pic.w/2, pic.h/2)
     end
     local function draw_slot(s, x, y, now, hot)
         local left, cd = timing(s, now)
-        local r = s.width / 2
-        if hot then g.setColor(255, 246, 175)
-        elseif not left then g.setColor(99, 94, 106)
-        elseif s.kind == 4 then g.setColor(252, 183, 63)
-        elseif s.group == 3 then g.setColor(111, 203, 178)
-        else g.setColor(178, 174, 193) end
-        hex(x, y, r+0.9)
-        g.setColor(30, 34, 52)
-        hex(x, y, r-0.6)
-        if s.kind < 0 then
-            weapon(x, y, s.kind == -2)
+        local ult, basic = s.kind == 4, s.kind < 0
+        local width = s.width + (hot and 2 or 0)
+        local r = width / 2
+        local rim = hero_art[hot and "glow" or ult and "gold" or not left and "disabled" or
+            s.group == 3 and "talent" or "steel"]
+        g.setColor(13, 12, 21)
+        hex(x, y+0.9, r+1.4)
+        g.setColor(40, 54, 72)
+        hex(x, y, r-0.8)
+        if basic then
+            g.setColor(64, 82, 103)
+            g.polygon("fill", x-r+2,y, x-r/2+1,y-r*0.78, x+r/2-1,y-r*0.78, x+r-2,y)
+            g.push()
+            g.translate(x, y)
+            g.scale(1.13, 1.13)
+            weapon(0, 0, s.kind == -2)
+            g.pop()
         elseif s.image then
-            local pic = s.image
-            local f = (s.width - 1.8) / pic.w
-            if left then g.setColor(255, 255, 255) else g.setColor(146, 141, 153) end
-            g.draw(hero_art.sheet, pic.quad, x, y, 0, f, f, pic.w/2, pic.h/2)
+            if left or hot then g.setColor(255, 255, 255) else g.setColor(180, 174, 183) end
+            sprite(s.image, x, y, width-2.6)
         else
-            label(s.kind <= 3 and string.char(64+s.kind) or s.kind == 4 and "U" or "T"..(s.kind-4),
-                x, y, 14, s.width-6)
+            label(s.kind <= 3 and string.char(64+s.kind) or ult and "U" or "T"..(s.kind-4),
+                x, y, 14, width-6)
+        end
+        if left and left > 0 then
+            g.setColor(10, 12, 25, 187)
+            hex(x, y, r-1)
+            local f = math.min(1, left / cd)
+            g.setColor(255, 199, 70)
+            g.setLineWidth(1.6)
+            g.arc("line", "open", x, y, r*0.68, -math.pi/2, (2*f-0.5)*math.pi, 32)
+            local text = left < 1 and string.format("%.1f", math.ceil(left*10)/10) or tostring(math.ceil(left))
+            label(text, x, y-0.3, 16, width-10)
+        end
+        if rim then
+            g.setColor(255, 255, 255)
+            sprite(rim, x, y, width+0.7)
         end
         if not left then
-            -- A small lock keeps unlearned skills distinct from cooling skills.
-            g.setColor(22, 18, 30)
-            g.circle("fill", x+8, y+8, 5.2, 12)
-            g.setColor(226, 211, 179)
-            g.setLineWidth(1.2)
-            g.circle("line", x+8, y+6.6, 1.9, 10)
-            g.rectangle("fill", x+5, y+7, 6, 4)
-        elseif left > 0 then
-            g.setColor(12, 13, 26, 196)
-            hex(x, y, r-0.5)
-            local f = math.min(1, left / cd)
-            g.setColor(247, 185, 71)
-            g.setLineWidth(1.6)
-            g.arc("line", "open", x, y, r*0.83, -math.pi/2, (2*f-0.5)*math.pi, 28)
-            local text = left < 1 and string.format("%.1f", math.ceil(left*10)/10) or tostring(math.ceil(left))
-            label(text, x, y-0.3, 16, s.width-7)
+            local lx, ly = x+r*0.52, y+r*0.51
+            g.setColor(22, 16, 26)
+            g.circle("fill", lx, ly, 5.9, 14)
+            g.setColor(255, 227, 163)
+            g.setLineWidth(1.5)
+            g.circle("line", lx, ly-1.6, 2.2, 12)
+            g.rectangle("fill", lx-3.5, ly-1, 7, 5, 1)
+            g.setColor(91, 56, 32)
+            g.rectangle("fill", lx-0.65, ly, 1.3, 2.5)
         elseif s.kind > 0 and s.kind <= 3 then
             for i = 1, 3 do
-                if i <= (s.skill.level or 0) then g.setColor(255, 208, 77)
-                else g.setColor(75, 67, 87) end
-                g.rectangle("fill", x-7+(i-1)*5, y+14, 4, 2)
+                local px = x+(i-2)*6
+                g.setColor(24, 16, 23)
+                g.circle("fill", px, y+16.8, 3.2, 10)
+                if i <= (s.skill.level or 0) then
+                    g.setColor(255, 192, 46)
+                    g.circle("fill", px, y+16.8, 2.2, 10)
+                    g.setColor(255, 244, 140)
+                    g.circle("fill", px-0.6, y+16, 1.1, 8)
+                else
+                    g.setColor(91, 82, 99)
+                    g.circle("fill", px, y+16.8, 1.8, 10)
+                end
             end
         end
     end
+
     local function draw_panel(self, entity)
         if entity ~= owner then build(entity) end
         if #slots == 0 then return end
-        local x, y = (self.size.x - span) / 2, -22
+        local x = (self.size.x - span) / 2
         local mx, my = self:screen_to_view(love.mouse.getPosition())
         local now, hover = game.store.tick_ts
         g.setFont(font)
         g.setLineStyle("smooth")
-        g.setColor(19, 16, 29, 249)
-        g.rectangle("fill", x-6, y-20, span+12, 41, 5, 5)
-        g.setColor(119, 114, 139)
-        g.rectangle("fill", x-4, y-18.5, span+8, 38, 4, 4)
-        g.setColor(39, 36, 54)
-        g.rectangle("fill", x-3, y-17, span+6, 35, 3, 3)
-        for _, s in ipairs(slots) do
+        for i, s in ipairs(slots) do
             local cx = x + s.x
-            local hot = math.abs(mx - cx) <= s.width/2 and math.abs(my-y) <= 15
+            if i > 1 and s.group ~= slots[i-1].group then
+                local line = (cx + x + slots[i-1].x) / 2
+                g.setColor(18, 16, 27)
+                g.rectangle("fill", line-1.5, row-14, 2, 28)
+                g.setColor(94, 86, 108)
+                g.rectangle("fill", line+0.5, row-13, 1, 26)
+                rivet(line, row)
+            end
+            local hot = math.abs(mx - cx) <= s.width/2 and math.abs(my-row) <= s.width*0.44
             if hot then hover = s end
-            draw_slot(s, cx, y, now, hot)
+            draw_slot(s, cx, row, now, hot)
         end
         if hover then show_skill(self, hover, x + hover.x, now) end
     end
 
+    local function active_hero()
+        local e = gui.selected_entity
+        if e and e.hero and not gui.gui_hud_hidden and game.store and not game.store.paused
+            and not (e.health and e.health.dead) then return e end
+    end
     function gui:comfort_panel_hit(x, y)
-        if not owner or self.selected_entity ~= owner or bar.hidden or self.gui_hud_hidden or
-            not game.store or game.store.paused or (owner.health and owner.health.dead) then return false end
+        if bar.hidden or not active_hero() then return false end
         local mx, my = bar:screen_to_view(x, y)
-        return math.abs(mx - bar.size.x / 2) <= span / 2 + 6 and my >= -42 and my <= -1
+        return mx >= -5 and mx <= bar.size.x+5 and my >= top and my <= bottom
+    end
+    -- The in-world rally reticle would cover the hovered skill's timer.
+    -- Substitute a small pointer only while the mouse is inside this panel.
+    local pointer = gui.window:ci("mouse_pointer")
+    if pointer and pointer._draw_children and not pointer._comfort_cursor then
+        local draw_pointer = pointer._draw_children
+        pointer._comfort_cursor = true
+        function pointer:_draw_children(...)
+            if not gui.comfort_panel_hit or not gui:comfort_panel_hit(love.mouse.getPosition()) then
+                return draw_pointer(self, ...)
+            end
+            g.push("all")
+            g.setShader()
+            g.setColor(26, 19, 28)
+            g.polygon("fill", -1,-1, 13,9, 8,10, 11,16, 7,18, 4,12, 0,15)
+            g.setColor(255, 247, 215)
+            g.polygon("fill", 0.6,1.8, 10,8.5, 6,9, 9.3,15.4, 7.6,16.3, 4.5,10, 1.3,12)
+            g.setColor(227, 151, 53)
+            g.polygon("fill", 1.4,3.8, 7.6,8.1, 4.6,8.6, 2.1,10.2)
+            g.pop()
+        end
     end
     local draw_children = bar._draw_children
+    local background = bar:ci("background")
+    -- Center the two single-row hero stats between the two armor rows.
+    local stats = bar:ci("infobar_stats_type_2")
+    local offsets = { damage = -11, damage_icon = -11, respawn = 12, respawn_icon = 12 }
+    if stats then
+        for _, child in ipairs(stats.children or {}) do
+            local dy, draw = offsets[child.id], child.draw
+            if dy and draw then
+                function child:draw(...)
+                    if not gui.comfort_panel_hit or not active_hero() then return draw(self, ...) end
+                    g.push()
+                    g.translate(0, dy)
+                    draw(self, ...)
+                    g.pop()
+                end
+            end
+        end
+    end
     bar._comfort_skills = true
     function bar:_draw_children(...)
-        draw_children(self, ...)
-        local e = gui.selected_entity
-        if not e or not e.hero or gui.gui_hud_hidden or not game.store or game.store.paused
-            or (e.health and e.health.dead) then return end
+        local e = active_hero()
+        if not e then return draw_children(self, ...) end
         g.push("all")
+        g.setShader()
+        shell(self.size.x)
+        g.pop()
+        if background then
+            call_with_field(background, "hidden", true, draw_children, self, ...)
+        else
+            draw_children(self, ...)
+        end
+        g.push("all")
+        g.setShader()
         local success, err = pcall(draw_panel, self, e)
         g.pop()
         if not success then
