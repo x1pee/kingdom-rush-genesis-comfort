@@ -1,0 +1,7 @@
+/check/
+__pycache__/
+*.pyc
+*.lnk
+*.log
+settings.lua
+slot_*.lua

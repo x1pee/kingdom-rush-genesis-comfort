@@ -1,0 +1,77 @@
+﻿param(
+    [Parameter(Mandatory=$true)][string]$GameDirectory
+)
+$ErrorActionPreference='Stop'
+$root=$PSScriptRoot
+$GameDirectory=(Resolve-Path -LiteralPath $GameDirectory).Path
+$exe=Join-Path $GameDirectory 'Kingdom Rush Genesis.exe'
+if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Game executable not found" }
+$src=Join-Path $env:APPDATA 'kingdom_rush_genesis'
+$script=Join-Path $root 'build\GenesisComfort.lua'
+if (!(Get-Content -Encoding utf8 -LiteralPath $script -Raw).Contains('mod.expedition=R')) {throw "Run build.py first"}
+$hash=(Get-FileHash -LiteralPath $script).Hash
+$release=[IO.Path]::GetFullPath((Join-Path $root '..\outputs\Expeditions'))
+$links=Join-Path $release 'Дополнительные миссии'
+[IO.Directory]::CreateDirectory($links) | Out-Null
+$settings=(Get-Content -Encoding utf8 -LiteralPath (Join-Path $src 'settings.lua') -Raw)
+if ($settings -match '\["custom_script"\]\s*=') {
+    $settings=$settings -replace '(\["custom_script"\]\s*=\s*)[^;\r\n]+','${1}"GenesisComfort"'
+} else {
+    $settings=([regex]'\{').Replace($settings,'{'+[Environment]::NewLine+'    ["custom_script"] = "GenesisComfort";',1)
+}
+if (!$settings.Contains('"GenesisComfort"')) {throw 'Could not configure the separate mod profile'}
+$utf8=[Text.UTF8Encoding]::new($false)
+$saveFiles=@(Get-ChildItem -LiteralPath $src -Filter 'slot_*.lua' -File)
+if ($saveFiles.Count -lt 1) {throw 'No source profile'}
+$wsh=New-Object -ComObject WScript.Shell
+function New-ExpeditionEntry([string]$label,[string]$identity,[int]$level,[string]$directory) {
+    $location=Join-Path $directory ($label+'.lnk')
+    $link=$wsh.CreateShortcut($location)
+    $arguments="-identity $identity -custom_script GenesisComfort"
+    if($level -gt 0){$arguments+=" -level $level"}
+    $link.TargetPath=$exe
+    $link.WorkingDirectory=$GameDirectory
+    $link.Arguments=$arguments
+    $link.IconLocation="$exe,0"
+    $link.Description="Genesis Expeditions 0.2.0 | $label"
+    $link.Save()
+    $readback=$wsh.CreateShortcut($location)
+    if($readback.TargetPath -ne $exe -or $readback.Arguments -ne $arguments -or $readback.WorkingDirectory -ne $GameDirectory) {throw "Shortcut failed $location"}
+    Write-Output "$label $arguments"
+}
+foreach ($mode in @('Frontier','Campaign','Siege')) {
+    $identity='GenesisExpeditions'+$mode
+    $dir=Join-Path $env:APPDATA $identity
+    $marker=Join-Path $dir 'Expeditions.txt'
+    if(Test-Path -LiteralPath $dir) {
+        if((Get-Item -LiteralPath $dir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint){throw 'Profile link refused'}
+        if(!(Test-Path -LiteralPath $marker) -or (Get-Content -LiteralPath $marker -Raw) -ne $mode.ToLowerInvariant()){throw "Profile collision: $dir"}
+    } else {
+        [IO.Directory]::CreateDirectory($dir) | Out-Null
+        [IO.File]::WriteAllText($marker,$mode.ToLowerInvariant(),$utf8)
+        [IO.File]::WriteAllText((Join-Path $dir 'settings.lua'),$settings,$utf8)
+        foreach($save in $saveFiles) {Copy-Item -LiteralPath $save.FullName -Destination (Join-Path $dir $save.Name)}
+    }
+    $target=Join-Path $dir 'GenesisComfort.lua'
+    Copy-Item -LiteralPath $script -Destination $target -Force
+    if((Get-FileHash -LiteralPath $target).Hash -ne $hash){throw 'Script verification failed'}
+    if ($mode -eq 'Frontier') {
+        $dst=Join-Path $dir 'assets'
+        [IO.Directory]::CreateDirectory($dst)|Out-Null
+        foreach($name in 'mint.png','rift.png'){
+            $source=Join-Path $root "assets\$name"
+            $target=Join-Path $dst $name
+            Copy-Item -LiteralPath $source -Destination $target -Force
+            if((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw 'Image verification failed'}
+        }
+        New-ExpeditionEntry 'Новый уровень 01' $identity 3 $release
+        New-ExpeditionEntry 'Новый уровень 02' $identity 6 $release
+    } elseif ($mode -eq 'Campaign'){
+        New-ExpeditionEntry 'Кампания' $identity 0 $release
+    } else {
+        foreach ($mission in @(2,3,6,9,14,20,23)){
+            New-ExpeditionEntry ('Миссия {0:00}' -f $mission) $identity $mission $links
+        }
+    }
+}
+Write-Output "Script SHA256 $hash"
