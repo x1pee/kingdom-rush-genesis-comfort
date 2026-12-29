@@ -699,7 +699,7 @@ local function bind_hud(game)
                     local damage = damage_text(power.soldier.melee_attack, ru)
                     if damage then text = text .. " " .. damage .. (ru and " за удар." or " per hit.") end
                 end
-                gui.comfort_tooltip(view, view.size.x / 2, -48, name, text, cooldown_text(cd, ru),
+                gui.comfort_tooltip(view, view.size.x / 2, -76, name, text, cooldown_text(cd, ru),
                     remaining_text(remaining, ru))
             end
             if remaining <= 0 then return end
