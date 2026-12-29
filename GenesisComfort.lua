@@ -1,0 +1,1076 @@
+local mod = {}
+local script_name = "GenesisComfort"
+
+local function preserve_mod_setting()
+    local features = require("features")
+    local storage = require(features.storage_io or "storage_io_generic")
+    local write = storage.write_file
+    if type(write) ~= "function" then return end
+
+    function storage:write_file(filename, data, ...)
+        if filename == "settings.lua" and type(data) == "table" then
+            data.custom_script = script_name
+            data.fullscreen, data.borderless = false, true
+            data.vsync, data.fps = true, 200
+        end
+        return write(self, filename, data, ...)
+    end
+end
+
+local bindings = setmetatable({}, { __mode = "k" })
+
+-- Change one field only for this synchronous game callback, even on error.
+local function call_with_field(object, field, value, callback, ...)
+    local previous = object[field]
+    object[field] = value
+    local ok, result = pcall(callback, ...)
+    object[field] = previous
+    if not ok then error(result, 0) end
+    return result
+end
+
+local function as_mouse(callback, ...)
+    -- Both native selectors pan only for keyboard/gamepad input. Keep the
+    -- real input device and the pointer visibility unchanged after selection.
+    local ism = require("klove.input_state_machine")
+    return call_with_field(ism, "last_input", I_MOUSE, callback, ...)
+end
+
+local function takes_click(view)
+    return view.on_click or not view.propagate_on_click
+end
+
+local function battle_point(game, x, y)
+    local gui = game.game_gui
+    local window, field = gui.window, gui.touch_view
+    if not window or not field then return end
+
+    -- Follow KWindow's hit test and TouchView's own coordinate conversion.
+    -- A right click over a button must never activate it or order through it.
+    x, y = x - window.origin.x, y - window.origin.y
+    local wx, wy = window:screen_to_view(x, y)
+    if window:hit_topmost(wx, wy, takes_click) ~= field then return end
+    local ux, uy = field:screen_to_view(x, y)
+    local sx, sy = gui:u2s({ x = ux, y = uy })
+    return { x = sx, y = sy, from_mouse = true, button = "click1" }
+end
+
+local function can_select_units(gui)
+    local focused = gui.window and gui.window.focused
+    if focused and focused.capture_all_keys then return false end
+    -- The game's mode table excludes pause, tutorials, cinematics and dialogs.
+    local rows = gui.ism_data[gui.mode]
+    if type(rows) ~= "table" then return false end
+    for _, row in ipairs(rows) do
+        if row[4] == gui.c_select_hero_idx then return true end
+    end
+    return false
+end
+
+local function can_move(unit)
+    return unit and unit.nav_rally and unit.nav_grid and not (unit.health and unit.health.dead)
+end
+
+local function ground_order(game, ctx, check)
+    local gui = game.game_gui
+    local unit = gui.selected_entity
+    -- The query supplies pathfinding results to c_set_rally and displays
+    -- invalid-target feedback itself. Keep the selection on either outcome.
+    if check(ctx) then
+        game.comfort_orders[unit] = nil
+        local deselect = gui.c_deselect
+        local function keep_selection(...)
+            if gui.selected_entity ~= unit or select("#", ...) > 0 then
+                return deselect(...)
+            end
+        end
+        call_with_field(gui, "c_deselect", keep_selection, gui.c_set_rally, ctx)
+        return true, true
+    end
+    return true, false
+end
+
+local function summon_groups(game)
+    local store = game.store
+    local squad_keys = game.comfort_squad_keys
+    local current, groups, used = {}, {}, {}
+    local selected = game.game_gui.selected_entity
+    for id, e in pairs(store.entities) do
+        if e.reinforcement and can_move(e) and e.ui and e.ui.can_select and e.ui.can_click then
+            local squad = e.reinforcement.squad_id or ("unit:" .. id)
+            local group = current[squad]
+            if not group then
+                group = { id = squad, unit = e, count = 0, selected = false }
+                groups[#groups + 1], current[squad] = group, group
+            end
+            group.count = group.count + 1
+            group.selected = group.selected or selected == e
+            if e.id < group.unit.id then group.unit = e end
+        end
+    end
+    for id, key in pairs(squad_keys) do
+        if current[id] then
+            current[id].key, used[key] = key, true
+        else
+            squad_keys[id] = nil
+        end
+    end
+    -- Recycle only vacant keys. Surviving squads keep their number.
+    table.sort(groups, function(a, b) return a.unit.id < b.unit.id end)
+    local result = {}
+    for _, group in ipairs(groups) do
+        if not group.key then
+            for i = 3, 9 do
+                local key = tostring(i)
+                if not used[key] then
+                    group.key, squad_keys[group.id], used[key] = key, key, true
+                    break
+                end
+            end
+        end
+        if group.key then result[#result + 1] = group end
+    end
+    table.sort(result, function(a, b) return a.key < b.key end)
+    return result
+end
+
+local function select_summons(game, key)
+    for _, group in ipairs(summon_groups(game)) do
+        if group.key == key then
+            if not group.selected then as_mouse(game.game_gui.c_select_re, {}, group.unit) end
+            return true
+        end
+    end
+end
+
+local bit = require("bit")
+local U = require("utils")
+local V = require("klua.vector")
+
+local function enemy_alive(e)
+    return e and e.enemy and e.pos and e.health and not e.health.dead and not e.pending_removal
+end
+
+local function basic_shot(hero)
+    if hero.ranged then
+        for _, shot in ipairs(hero.ranged.attacks) do
+            if shot.basic_attack and not shot.disabled and shot.max_range then return shot end
+        end
+    end
+end
+
+local function range_of(hero)
+    local shot = basic_shot(hero)
+    return shot and shot.max_range or hero.melee and hero.melee.range
+end
+
+-- Preserve the engine's terrain, flight, immunity, targeting and prediction
+-- checks. Only the hero with a focus order prefers the chosen enemy.
+local function bind_targeting(game)
+    local function prefer_target(name)
+        local find = U[name]
+        U[name] = function(entities, origin, rmin, rmax, ...)
+            if game.store and entities == game.store.entities then
+                for unit, order in pairs(game.comfort_orders) do
+                    local target = order.target
+                    if target and enemy_alive(target) and (rawequal(origin, unit.pos)
+                        or rawequal(origin, unit.nav_rally.center)) and
+                        (rmax == range_of(unit) or (unit.melee and rmax == unit.melee.range)) then
+                        local match, list, prediction = find(order.only, origin, rmin, rmax, ...)
+                        if match then return match, list, prediction end
+                    end
+                end
+            end
+            return find(entities, origin, rmin, rmax, ...)
+        end
+    end
+    game.comfort_orders = {}
+    prefer_target("find_foremost_enemy")
+    prefer_target("find_nearest_enemy")
+end
+
+local function contact(game, unit, order)
+    local candidates = order.only or game.store.entities
+    local shot = basic_shot(unit)
+    if shot then
+        local enemy = U.find_foremost_enemy(candidates, unit.pos, shot.min_range or 0, shot.max_range,
+            shot.node_prediction, shot.vis_flags, shot.vis_bans, shot.filter_fn, F_FLYING)
+        if enemy then return enemy end
+    end
+    if unit.melee then
+        return U.find_nearest_enemy(candidates, unit.pos, 0, unit.melee.range, F_BLOCK,
+            bit.bor(F_CLIFF, F_FLYING))
+    end
+end
+
+local function hold_position(unit)
+    local pos = unit.pos
+    local rally = unit.nav_rally
+    rally.pos = V.v(pos.x, pos.y)
+    rally.center = V.v(pos.x, pos.y)
+    rally.move_order = 0
+    unit.nav_grid.waypoints = {}
+    rally.new = true
+end
+
+local function attack_order(game, ctx)
+    local gui = game.game_gui
+    local unit = gui.selected_entity
+    local x, y = gui:s2g(ctx)
+    local enemy = gui:entity_at_pos(x, y, 0, enemy_alive)
+    local order = { next_check = 0, target = enemy }
+    if enemy then order.only = { [enemy.id] = enemy } end
+    if contact(game, unit, order) then
+        if not unit.motion or not unit.motion.arrived or unit.nav_rally.new then hold_position(unit) end
+        order.holding = true
+    else
+        if enemy then ctx.x, ctx.y = gui:g2s(enemy.pos) end
+        local _, accepted = ground_order(game, ctx, gui.q_can_set_hero_rally)
+        if not accepted then return true end
+    end
+    game.comfort_orders[unit] = order
+    return true
+end
+
+local function update_orders(game)
+    local store = game.store
+    if not store or store.paused then return end
+    for unit, order in pairs(game.comfort_orders) do
+        local target = order.target
+        if not can_move(unit) or store.entities[unit.id] ~= unit or
+            (target and (not enemy_alive(target) or store.entities[target.id] ~= target)) then
+            game.comfort_orders[unit] = nil
+        elseif store.tick_ts >= order.next_check then
+            order.next_check = store.tick_ts + 0.06
+            if not order.holding and contact(game, unit, order) then
+                hold_position(unit)
+                order.holding = true
+            end
+            if order.holding and not target then
+                game.comfort_orders[unit] = nil
+            elseif target and (not order.retry or store.tick_ts > order.retry) then
+                local radius = range_of(unit)
+                if radius and not U.is_inside_ellipse(target.pos, unit.pos, radius + 4)
+                    and (order.holding or not U.is_inside_ellipse(target.pos, unit.nav_rally.center, 36)) then
+                    local grid = require("grid_db")
+                    local waypoints = grid:find_waypoints(unit.pos, unit.nav_rally.center, target.pos, unit.nav_grid.valid_terrains)
+                    if waypoints and #waypoints > 0 then
+                        unit.nav_grid.waypoints = waypoints
+                        unit.nav_rally.center = V.v(target.pos.x, target.pos.y)
+                        unit.nav_rally.pos = V.v(target.pos.x, target.pos.y)
+                        unit.nav_rally.new = true
+                        order.holding = false
+                    end
+                    order.retry = store.tick_ts + 0.55
+                end
+            elseif not target and unit.motion and unit.motion.arrived and not unit.nav_rally.new then
+                game.comfort_orders[unit] = nil
+            end
+        end
+    end
+end
+
+local function draw_range(game)
+    local gui = game.game_gui
+    local unit = gui.selected_entity
+    if gui.mode ~= GUI_MODE_RALLY_HERO or gui.gui_hud_hidden or game.store.paused
+        or not can_move(unit) or not unit.hero then return end
+    local radius = range_of(unit)
+    if not radius or radius <= 0 then return end
+    local x, y = gui:g2s(unit.pos)
+    local rx = radius * game.game_scale * game.camera.zoom
+    -- Enemy queries in this game use the same 0.7 vertical projection.
+    local ry = rx * 0.7
+    local g = love.graphics
+    g.push("all")
+    g.origin()
+    g.setShader()
+    g.setColor(80, 234, 117, 23)
+    g.ellipse("fill", x, y, rx, ry, 112)
+    g.setLineWidth(4)
+    g.setColor(17, 74, 34, 112)
+    g.ellipse("line", x, y, rx, ry, 112)
+    g.setLineWidth(2)
+    g.setColor(143, 255, 139, 218)
+    g.ellipse("line", x, y, rx, ry, 112)
+    local order = game.comfort_orders[unit]
+    local target = order and order.target
+    if enemy_alive(target) then
+        local tx, ty = gui:g2s(target.pos)
+        local r = math.max(12, game.game_scale * game.camera.zoom * 13)
+        g.setLineWidth(4)
+        g.setColor(66, 26, 17, 185)
+        g.ellipse("line", tx, ty, r, r * 0.52, 48)
+        g.setLineWidth(2)
+        g.setColor(255, 105, 61, 255)
+        g.ellipse("line", tx, ty, r, r * 0.52, 48)
+    end
+    g.pop()
+end
+
+local function bind_orders(game)
+    game.comfort_orders, game.comfort_squad_keys = {}, {}
+    local gui = game.game_gui
+    if not gui.comfort_update then
+        gui.comfort_update = gui.update
+        function gui:update(...)
+            self:comfort_update(...)
+            update_orders(game)
+        end
+    end
+    local window = gui.window
+    if window.comfort_range then return end
+    window.comfort_range = true
+    local draw_child = window.draw_child
+    function window:draw_child(child, ...)
+        if child == gui.layer_gui then draw_range(game) end
+        return draw_child(self, child, ...)
+    end
+end
+
+local function order_selected(game, x, y)
+    local gui = game.game_gui
+    local unit = gui.selected_entity
+    if not can_move(unit) then return false end
+    local hero = gui.mode == GUI_MODE_RALLY_HERO and unit.hero
+    local squad = gui.mode == GUI_MODE_RALLY_RE and unit.reinforcement
+    if not hero and not squad then return false end
+    local ctx = battle_point(game, x, y)
+    if not ctx then return false end
+    if hero and attack_order(game, ctx) then return true end
+    return ground_order(game, ctx, hero and gui.q_can_set_hero_rally or gui.q_can_set_re_rally)
+end
+
+local function bind_battle(game)
+    local gui = game.game_gui
+    if not gui then return end
+    local state = bindings[gui]
+    if state then
+        state.panel_press, state.summon_key = {}, nil
+        state.swallow_release = false
+        return
+    end
+
+    state = { swallow_release = false, panel_press = {} }
+    bindings[gui] = state
+    local keypress, press, release = gui.keypressed, gui.mousepressed, gui.mousereleased
+
+    local function active()
+        return game.store and not game.store.paused and not gui.gui_hud_hidden
+    end
+
+    function gui:keypressed(key, is_repeat, ...)
+        if keypress(self, key, is_repeat, ...) then return true end
+        if type(key) ~= "string" or not key:match("^[1-9]$")
+            or not active() or not can_select_units(self) then return end
+
+        if key == "1" or key == "2" then
+            if is_repeat then return true end
+            local idx = tonumber(key)
+            local ctx = { from_keys = true, key = key }
+            if self.q_is_hero_active_idx(ctx, idx) and not self.q_is_hero_selected_idx(ctx, idx) then
+                as_mouse(self.c_select_hero_idx, ctx, idx)
+            end
+            -- Returning true stops the director's normal toggle on a second tap.
+            return true
+        end
+        if is_repeat then return state.summon_key == key end
+        state.summon_key = nil
+        if select_summons(game, key) then
+            state.summon_key = key
+            return true
+        end
+    end
+
+    function gui:mousepressed(x, y, button, is_touch, ...)
+        if not is_touch and (button == 1 or button == 2) and self.comfort_panel_hit
+            and self:comfort_panel_hit(x, y) then
+            state.panel_press[button] = true
+            return
+        end
+        if button == 2 and not is_touch and active() and order_selected(game, x, y) then
+            state.swallow_release = true
+            return
+        end
+        return press(self, x, y, button, is_touch, ...)
+    end
+
+    function gui:mousereleased(x, y, button, is_touch, ...)
+        if not is_touch and state.panel_press[button] then
+            state.panel_press[button] = nil
+            return
+        end
+        if button == 2 and not is_touch and state.swallow_release then
+            state.swallow_release = false
+            return
+        end
+        local unit = self.selected_entity
+        if button == 1 and not is_touch and active() and self.mode == GUI_MODE_RALLY_HERO
+            and can_move(unit) and unit.hero then
+            -- Let KWindow and TouchView reject HUD clicks, pans and drags first.
+            -- Only intercept the ensuing map click for this exact selection.
+            local ism = require("klove.input_state_machine")
+            local click = ism.proc_click
+            local function on_map(input, mode, btn, sx, sy)
+                if mode == GUI_MODE_RALLY_HERO and btn == 1 and gui.selected_entity == unit then
+                    local ctx = { x = sx, y = sy, from_mouse = true, button = "click1" }
+                    local target = gui:entity_at_pos(gui:s2g(ctx))
+                    if target and target ~= unit and (target.tower or target.hero) then
+                        gui.c_deselect()
+                        return click(input, gui.mode, btn, sx, sy)
+                    end
+                    return ground_order(game, ctx, gui.q_can_set_hero_rally)
+                end
+                return click(input, mode, btn, sx, sy)
+            end
+            return call_with_field(ism, "proc_click", on_map, release, self, x, y, button, is_touch, ...)
+        end
+        return release(self, x, y, button, is_touch, ...)
+    end
+end
+
+-- Resolve the same localized references that the hero room reads.
+local balance = require("data.balance.balance")
+local entities = require("entity_db")
+local function number_text(value, ru)
+    local text = string.format("%.2f", value):gsub("0+$", ""):gsub("%.$", "")
+    if ru then text = text:gsub("%.", ",") end
+    return text
+end
+
+local function localized(key, ru)
+    if not key then return end
+    local text = _(key)
+    if not text or text == key then return end
+    local resolved = text:gsub("{b%.([^{}]+)}(%%?)", function(path, percent)
+        local value = balance
+        for part in path:gmatch("[^%.%[%]]+") do
+            if type(value) ~= "table" then return end
+            value = value[tonumber(part) or part]
+        end
+        if type(value) == "string" then return value .. percent end
+        if type(value) ~= "number" then return end
+        if percent == "%" then value = value * 100 end
+        return number_text(value, ru) .. percent
+    end)
+    if not resolved:find("{", 1, true) then return resolved end
+end
+
+local function damage_text(source, ru)
+    if not source or type(source.damage_min) ~= "number" then return end
+    local lo, hi = source.damage_min, source.damage_max or source.damage_min
+    local amount = number_text(lo, ru)
+    if hi ~= lo then amount = amount .. "–" .. number_text(hi, ru) end
+    local kind = source.damage_type
+    if kind == DAMAGE_MAGICAL then return amount .. (ru and " магического урона" or " magic damage") end
+    if kind == DAMAGE_PHYSICAL then return amount .. (ru and " физического урона" or " physical damage") end
+    if kind == DAMAGE_TRUE then return amount .. (ru and " чистого урона" or " true damage") end
+    return amount .. (ru and " урона" or " damage")
+end
+
+local function cooldown_text(cd, ru)
+    if not cd or cd == "" then return end
+    local value = type(cd) == "number" and number_text(cd, ru) or cd
+    return (ru and "Перезарядка  " or "Cooldown  ") .. value .. (ru and " с" or " s")
+end
+
+local function remaining_text(left, ru)
+    if not left or left <= 0 then return end
+    local time = left < 1 and math.ceil(left * 10) / 10 or math.ceil(left)
+    return (ru and "Осталось  " or "Ready in  ") .. number_text(time, ru) .. (ru and " с" or " s")
+end
+
+local function tooltip_renderer(gui)
+    local g = love.graphics
+    local ok, font = pcall(g.newFont, "_assets/kr6-desktop/fonts/DroidSansBold.ttf", 28)
+    if not ok then font = g.getFont() end
+    gui.comfort_font = font
+    local last, rows, header
+    local function draw(view, x, y, title, body, stat, status)
+        if not title or not body or body == "" then return end
+        local width, padding = 308, 13
+        local sx, sy = view:view_to_screen(x, y)
+        local scale = gui.gui_scale
+        local top = sy / scale - 7
+        local left = math.max(6, math.min(sx / scale - width / 2, gui.sw - width - 6))
+        local line = 16
+        local usable = width - 2 * padding
+        local function wrapped(text, size)
+            local _, lines = font:getWrap(text, usable * font:getHeight() / size)
+            return lines
+        end
+        if last ~= body then
+            last, rows = body, wrapped(body, 13)
+        end
+        if not header or header.text ~= title then
+            header = { text = title, lines = wrapped(title, 15) }
+        end
+        local has_footer = stat or status
+        local height = padding * 2 + #header.lines * 18 + 5 + #rows * line + (has_footer and 29 or 0)
+        local ox, oy = math.floor(left * scale + 0.5), math.max(4, math.floor((top - height) * scale))
+        g.push("all")
+        g.origin()
+        g.translate(ox, oy)
+        g.scale(scale, scale)
+        g.setShader()
+        g.setFont(font)
+        g.setColor(15, 13, 23, 249)
+        g.rectangle("fill", -2, -2, width + 4, height + 5, 6)
+        g.setColor(151, 129, 99)
+        g.rectangle("fill", 0, 0, width, height, 5)
+        g.setColor(34, 30, 45, 255)
+        g.rectangle("fill", 1, 1, width - 2, height - 2, 4)
+        local function print_line(text, px, py, size, max_width)
+            local factor = size / font:getHeight()
+            if max_width then factor = math.min(factor, max_width / math.max(1, font:getWidth(text))) end
+            g.print(text, px, py, 0, factor, factor)
+        end
+        local cy = padding - 1
+        g.setColor(255, 215, 125)
+        for _, row in ipairs(header.lines) do
+            print_line(row, padding, cy, 15)
+            cy = cy + 18
+        end
+        cy = cy + 5
+        g.setColor(247, 241, 225)
+        for _, row in ipairs(rows) do
+            print_line(row, padding, cy, 13)
+            cy = cy + line
+        end
+        if has_footer then
+            g.setColor(86, 77, 95)
+            g.rectangle("fill", padding, cy + 5, usable, 1)
+            local right_width = status and math.min(126, font:getWidth(status) * 12 / font:getHeight()) or 0
+            if stat then
+                g.setColor(147, 222, 255)
+                print_line(stat, padding, cy + 14, 12, usable - right_width - 6)
+            end
+            if status then
+                g.setColor(255, 208, 126)
+                print_line(status, width - padding - right_width, cy + 14, 12, right_width)
+            end
+        end
+        g.pop()
+    end
+    return draw
+end
+
+local function bind_hud(game)
+    local gui = game.game_gui
+    local window = gui and gui.window
+    if not window or window._genesis_hud then return end
+    window._genesis_hud = true
+    gui.comfort_tooltip = tooltip_renderer(gui)
+    local ru = gui.locale_at_requirement == "ru"
+
+    local g, clock = love.graphics, love.timer.getTime
+    local font = require("klove.font_db"):f("hud", 40)
+    local ism = require("klove.input_state_machine")
+    local function visible()
+        local mode = gui.mode
+        return mode and game.game_gui == gui and game.store and not game.store.paused
+            and not gui.gui_hud_hidden and mode ~= GUI_MODE_PAUSE and mode ~= GUI_MODE_FINISHED
+            and mode ~= GUI_MODE_CINEMATIC_LOCK and mode ~= GUI_MODE_TUTORIAL_LOCK
+            and mode ~= GUI_MODE_NOTIFICATION and mode ~= GUI_MODE_SHOP_INGAME
+            and mode ~= GUI_MODE_DISABLED
+    end
+
+    -- KView has already applied parent transforms, scale and anchor here.
+    -- Drawing inside each widget also keeps native hit tests and z-order.
+    local function decorate(view, paint)
+        if not view then return end
+        local children = view._draw_children
+        function view:_draw_children(...)
+            children(self, ...)
+            if not visible() then return end
+            local _, _, _, alpha = g.getColor()
+            if alpha <= 0 then return end
+            g.push("all")
+            g.setShader()
+            g.setFont(font)
+            paint(self, alpha)
+            g.pop()
+        end
+    end
+
+    local function text(s, cx, cy, height, max_width)
+        local width = font:getWidth(s)
+        local scale = math.min(height / font:getHeight(), max_width / width)
+        g.print(s, cx - width * scale / 2, cy - font:getHeight() * scale / 2, 0, scale, scale)
+    end
+
+    local function keycap(key, x, y, selected, alpha)
+        local width = math.min(76, math.max(25, 8 + #key * 11))
+        g.setColor(26, 19, 28, alpha)
+        g.rectangle("fill", x - width / 2, y - 12, width, 24, 5)
+        if selected then
+            g.setColor(255, 207, 72, alpha)
+            g.rectangle("fill", x - width / 2 + 2, y - 10, width - 4, 20, 3)
+            g.polygon("fill", x - 6, y + 9, x + 6, y + 9, x, y + 16)
+            g.setColor(40, 24, 21, alpha)
+        else
+            g.setColor(255, 247, 217, alpha)
+        end
+        text(key, x, y, 20, width - 6)
+    end
+
+    -- Sample drawn frames, not simulation ticks or the configured FPS cap.
+    local start, previous, fps, frames
+    local function draw_fps(alpha)
+        local now = clock()
+        if not previous or now - previous > 0.5 then
+            start, frames, fps = now, 0, nil
+        else
+            frames = frames + 1
+            if now - start >= 0.5 then
+                fps = math.floor(frames / (now - start) + 0.5) .. " FPS"
+                start, frames = now, 0
+            end
+        end
+        previous = now
+        if not fps then return end
+        g.setColor(26, 19, 28, alpha * 0.85)
+        g.rectangle("fill", 17, -48, 90, 23, 5)
+        g.setColor(244, 236, 215, alpha)
+        text(fps, 62, -36.5, 19, 80)
+    end
+
+    for i = 1, 2 do
+        local key = tostring(i)
+        decorate(window:ci("hero_portrait_" .. key), function(view, alpha)
+            if not view.hero_entity then return end
+            if key == "1" then draw_fps(alpha) end
+            keycap(key, 13, 9, gui.selected_entity == view.hero_entity, alpha)
+        end)
+    end
+
+    local groups, next_update = {}, 0
+    local function draw_groups(alpha)
+        local now = clock()
+        if now >= next_update then
+            groups, next_update = summon_groups(game), now + 0.1
+        end
+        for i, group in ipairs(groups) do
+            local x = 12 + (i - 1) * 62
+            g.setColor(26, 19, 28, alpha * 0.9)
+            g.rectangle("fill", x, -42, 44, 24, 4)
+            keycap(group.key, x, -30, group.selected, alpha)
+            g.setColor(255, 247, 217, alpha)
+            text("x" .. group.count, x + 28, -30, 17, 26)
+        end
+    end
+
+    -- The input state machine maps physical keys to the original action keys.
+    local function power_key(index)
+        local default = ism.default_key_mappings["key_pow_" .. index]
+        if not default then return end
+        for key, action in pairs(ism.key_mappings) do
+            if action == default then return key:upper() end
+        end
+        if not ism.key_mappings[default] then return default:upper() end
+    end
+
+    for i = 1, 3 do
+        local button = window:ci("power_button_" .. i)
+        local label = button and button:ci("input_text")
+        local mapping, key
+        decorate(button, function(view, alpha)
+            if i == 1 then draw_groups(alpha) end
+            if mapping ~= ism.key_mappings then
+                mapping, key = ism.key_mappings, power_key(i)
+            end
+            if key and label and not label.hidden then
+                keycap(key, label.pos.x + label.size.x / 2, label.pos.y + label.size.y / 2,
+                    gui.mode == view.selected_gui_mode, alpha)
+            end
+            local remaining = 0
+            if view.mode == "cooldown" and view.tm and view.tm.start_ts then
+                remaining = view.cooldown_time - (game.store.ts - view.tm.start_ts)
+            end
+            local mx, my = view:screen_to_view(love.mouse.getPosition())
+            if mx >= 0 and mx < view.size.x and my >= 0 and my < view.size.y then
+                local power = balance.powers[view.power_name]
+                local name = localized(view.i18n_title, ru)
+                local text = localized("POWER_" .. (view.power_name or ""):upper() .. "_L1_DESC", ru)
+                    or localized(view.i18n_desc, ru)
+                local cd = power and (power.cooldown or (power.soldier and power.soldier.cooldown))
+                if view.mode == "cooldown" then cd = view.cooldown_time end
+                if view.power_name == "reinforcements" and power and power.soldier and text then
+                    local damage = damage_text(power.soldier.melee_attack, ru)
+                    if damage then text = text .. " " .. damage .. (ru and " за удар." or " per hit.") end
+                end
+                gui.comfort_tooltip(view, view.size.x / 2, -48, name, text, cooldown_text(cd, ru),
+                    remaining_text(remaining, ru))
+            end
+            if remaining <= 0 then return end
+            local seconds = tostring(math.ceil(remaining))
+            local x, y = view.anchor.x, view.anchor.y - 5
+            g.setColor(18, 12, 21, alpha)
+            text(seconds, x - 2, y, 40, 64)
+            text(seconds, x + 2, y, 40, 64)
+            text(seconds, x, y - 2, 40, 64)
+            text(seconds, x, y + 2, 40, 64)
+            g.setColor(255, 253, 237, alpha)
+            text(seconds, x, y, 40, 64)
+        end)
+    end
+end
+
+-- Assets stay in the game's archive. Keep one compressed sheet across stages.
+local hero_art
+local function bind_hero_panel(game)
+    local gui = game.game_gui
+    local bar = gui and gui.window and gui.window:ci("infobar_view")
+    if not bar or not bar._draw_children or bar._comfort_skills then return end
+    local g = love.graphics
+    local function load_art()
+        local path = "_assets/kr6-desktop/images/fullhd_bc3/"
+        local frames = assert(love.filesystem.load(path .. "room_tower.lua"))()
+        local sheet = g.newImage(path .. "room_tower-1.dds")
+        local w, h = sheet:getDimensions()
+        local art = { sheet = sheet }
+        for key, frame in pairs(frames) do
+            if key:match("^hero_%w+_skill_icon_%d%d$") and frame.a_name == "room_tower-1.dds" then
+                local q = frame.f_quad
+                art[key] = { quad = g.newQuad(q[1], q[2], q[3], q[4], w, h), w = q[3], h = q[4] }
+            end
+        end
+        return art
+    end
+    if not hero_art then
+        local ok, art = pcall(load_art)
+        hero_art = ok and art or {}
+    end
+    local font = gui.comfort_font
+    local russian = gui.locale_at_requirement == "ru"
+    local names = { "skill_a", "skill_b", "skill_c", "ultimate", "talent_1", "talent_2" }
+    -- In Genesis the spell slot and the index in timed_attacks need not coincide.
+    -- A negative index belongs to melee.attacks. Zero uses the skill's own state.
+    local attack_slots = {
+        hero_zefira   = { -2, 0, 0, 1 },
+        hero_bolin    = {  1, 2, 0, 3 },
+        hero_illiana  = {  1, 2, 0, 3 },
+        hero_princess = { -3, 1, 2,-4 },
+        hero_osnir    = {  0,-2, 0, 0 },
+    }
+    local osnir_sources = { [1] = "walk_attack", [3] = "stampede", [4] = "ulti" }
+    local slots, owner, span = {}, nil, 0
+    local function add(kind, group, skill, attack, key, time_key)
+        if #slots > 0 and slots[#slots].group ~= group then span = span + 6 end
+        local pitch = group == 2 and 36 or 31
+        slots[#slots + 1] = {
+            kind = kind, group = group, skill = skill, attack = attack, key = key,
+            time_key = time_key, x = span + pitch / 2, width = pitch - 3,
+            image = kind > 0 and hero_art[owner.template_name .. "_skill_icon_0" .. kind],
+        }
+        span = span + pitch
+    end
+    local function build(e)
+        owner, slots, span = e, {}, 0
+        local melee = e.melee and e.melee.attacks
+        local ranged = e.ranged and e.ranged.attacks
+        -- Alternate attack animations share a single recovery time.
+        if melee and melee[1] and e.template_name ~= "hero_ashbite" then
+            add(-1, 1, nil, melee[1], "melee")
+        end
+        if ranged and ranged[1] then add(-2, 1, nil, ranged[1], "ranged") end
+        local timed = e.timed_attacks and e.timed_attacks.list
+        local indices = attack_slots[e.template_name]
+        for i, key in ipairs(names) do
+            local skill = e.hero.skills and e.hero.skills[key]
+            if skill then
+                local source, time_key
+                local idx = i <= 4 and (indices and indices[i] or i) or 0
+                if idx < 0 then source = melee and melee[-idx]
+                elseif idx > 0 then source = timed and timed[idx] end
+                if e.template_name == "hero_osnir" then
+                    local field = osnir_sources[i]
+                    if field then source, time_key = e[field], field .. "_ts" end
+                    if i == 2 then time_key = "antler_last_ts" end
+                end
+                add(i, i > 4 and 3 or 2, skill, source or skill, key, time_key)
+            end
+        end
+    end
+    local function timing(s, now)
+        local a, skill = s.attack, s.skill
+        -- Talent upgrades flip disabled only. Their level remains zero even when learned.
+        if skill and (skill.disabled or a.disabled or (s.kind <= 3 and (skill.level or 0) <= 0)
+            or (s.kind == 4 and skill.active == false)) then return nil end
+        local cd, stamp = a.cooldown, a.ts
+        if s.time_key then stamp = owner[s.time_key] or stamp end
+        if s.kind < 0 then
+            local lane = owner[s.key]
+            if a.shared_cooldown and lane.cooldown then cd = lane.cooldown end
+            if a.shared_cooldown then
+                for _, other in ipairs(lane.attacks) do
+                    if other.shared_cooldown and other.basic_attack and other.ts then
+                        stamp = math.max(stamp or other.ts, other.ts)
+                    end
+                end
+            end
+        end
+        if type(cd) ~= "number" or cd <= 0 or type(stamp) ~= "number" then return 0 end
+        return math.max(0, stamp + cd - now), cd
+    end
+    local function skill_key(s)
+        local key = s.kind == 4 and "ULT" or s.key:upper()
+        if s.kind <= 3 then key = key .. "_" .. math.max(1, math.min(3, s.skill.level or 0)) end
+        return owner.template_name:upper() .. "_" .. key
+    end
+
+    local function basic_description(s)
+        local attack = s.attack
+        local damage = attack
+        if attack.bullet then
+            local ok, template = pcall(entities.get_template, entities, attack.bullet)
+            if ok and template and template.bullet then damage = template.bullet end
+        end
+        local amount = damage_text(damage, russian)
+        if not amount then
+            local hero = balance.heroes[owner.template_name] or {}
+            local base = hero["basic_" .. s.key] or hero.basic_attack
+            if base and base.damage_min then
+                local level = owner.hero.level or 1
+                local function current(n)
+                    if type(n) == "table" then return n[level] or n[#n] end
+                    return n
+                end
+                amount = damage_text({damage_min = current(base.damage_min), damage_max = current(base.damage_max),
+                    damage_type = damage.damage_type}, russian)
+            end
+        end
+        local text = amount and (amount .. (russian and " за атаку." or " per hit.")) or
+            (russian and "Базовая атака героя." or "The hero's basic attack.")
+        if s.kind == -2 and attack.max_range then
+            local min = attack.min_range or 0
+            local reach = (min > 0 and number_text(min, russian) .. "–" or "") .. number_text(attack.max_range, russian)
+            text = text .. (russian and " Дальность " or " Range ") .. reach .. "."
+        end
+        return text
+    end
+
+    local function show_skill(view, s, x, now)
+        local left, cd = timing(s, now)
+        local title, body, status, stat
+        if s.kind < 0 then
+            title = s.kind == -1 and (russian and "Ближний бой" or "Melee") or
+                (russian and "Дальняя атака" or "Ranged attack")
+            body = basic_description(s)
+        else
+            local key = skill_key(s)
+            title = localized(key .. "_TITLE", russian)
+            body = localized(key .. "_DESCRIPTION", russian)
+            local hero = balance.heroes[owner.template_name] or {}
+            local data = hero[s.key]
+            if owner.template_name == "hero_osnir" then
+                data = hero[osnir_sources[s.kind] or ""] or data
+                if s.kind == 2 and hero.antler_slam then
+                    local slam = hero.antler_slam
+                    cd = slam.cooldown_min .. "–" .. slam.cooldown_max
+                end
+            end
+            cd = cd or s.attack.cooldown or (data and data.cooldown)
+            if not left then
+                status = s.kind >= 4 and (russian and "Не активировано" or "Inactive")
+                    or (russian and "Не изучено" or "Not learned")
+            end
+            if not cd and s.kind ~= 4 then stat = russian and "Пассивный эффект" or "Passive effect" end
+        end
+        stat = stat or cooldown_text(cd or s.attack.cooldown, russian)
+        status = status or remaining_text(left, russian)
+        gui.comfort_tooltip(view, x, -42, title, body, stat, status)
+    end
+
+    local function label(str, x, y, height, limit)
+        local w, h = font:getWidth(str), font:getHeight()
+        local scale = math.min(height / h, limit / math.max(1, w))
+        x, y = x - w * scale / 2, y - h * scale / 2
+        g.setColor(12, 9, 20, 255)
+        g.print(str, x + 0.7, y + 1, 0, scale, scale)
+        g.setColor(255, 248, 213, 255)
+        g.print(str, x, y, 0, scale, scale)
+    end
+    local function hex(x, y, r)
+        local h, w = r * 0.866, r * 0.5
+        g.polygon("fill", x-r,y, x-w,y-h, x+w,y-h, x+r,y, x+w,y+h, x-w,y+h)
+    end
+    local function weapon(x, y, ranged)
+        if ranged then
+            -- Arrow with bronze fletching and a cold steel head.
+            g.setColor(245, 193, 91)
+            g.setLineWidth(2.2)
+            g.line(x-7,y+7, x+5,y-5)
+            g.polygon("fill", x-9,y+6, x-4,y+1, x-4,y+4, x-9,y+9)
+            g.polygon("fill", x-9,y+9, x-4,y+4, x-1,y+4, x-6,y+9)
+            g.setColor(246, 254, 255)
+            g.polygon("fill", x+9,y-9, x+5,y+1, x+2,y-2, x-1,y-5)
+            g.setColor(108, 189, 215)
+            g.polygon("fill", x+9,y-9, x+5,y+1, x+2,y-2)
+        else
+            g.setColor(251, 250, 225)
+            g.polygon("fill", x-6,y+2, x+4,y-8, x+9,y-9, x+8,y-4, x-2,y+6)
+            g.setColor(119, 178, 210)
+            g.polygon("fill", x-4,y+4, x+9,y-9, x+8,y-4, x-2,y+6)
+            g.setColor(228, 140, 47)
+            g.setLineWidth(2.5)
+            g.line(x-4,y+4, x-8,y+8)
+            g.setColor(255, 214, 106)
+            g.line(x-8,y, x,y+8)
+            g.circle("fill", x-8,y+8, 1.8, 8)
+        end
+    end
+    local function draw_slot(s, x, y, now, hot)
+        local left, cd = timing(s, now)
+        local r = s.width / 2
+        if hot then g.setColor(255, 246, 175)
+        elseif not left then g.setColor(99, 94, 106)
+        elseif s.kind == 4 then g.setColor(252, 183, 63)
+        elseif s.group == 3 then g.setColor(111, 203, 178)
+        else g.setColor(178, 174, 193) end
+        hex(x, y, r+0.9)
+        g.setColor(30, 34, 52)
+        hex(x, y, r-0.6)
+        if s.kind < 0 then
+            weapon(x, y, s.kind == -2)
+        elseif s.image then
+            local pic = s.image
+            local f = (s.width - 1.8) / pic.w
+            if left then g.setColor(255, 255, 255) else g.setColor(146, 141, 153) end
+            g.draw(hero_art.sheet, pic.quad, x, y, 0, f, f, pic.w/2, pic.h/2)
+        else
+            label(s.kind <= 3 and string.char(64+s.kind) or s.kind == 4 and "U" or "T"..(s.kind-4),
+                x, y, 14, s.width-6)
+        end
+        if not left then
+            -- A small lock keeps unlearned skills distinct from cooling skills.
+            g.setColor(22, 18, 30)
+            g.circle("fill", x+8, y+8, 5.2, 12)
+            g.setColor(226, 211, 179)
+            g.setLineWidth(1.2)
+            g.circle("line", x+8, y+6.6, 1.9, 10)
+            g.rectangle("fill", x+5, y+7, 6, 4)
+        elseif left > 0 then
+            g.setColor(12, 13, 26, 196)
+            hex(x, y, r-0.5)
+            local f = math.min(1, left / cd)
+            g.setColor(247, 185, 71)
+            g.setLineWidth(1.6)
+            g.arc("line", "open", x, y, r*0.83, -math.pi/2, (2*f-0.5)*math.pi, 28)
+            local text = left < 1 and string.format("%.1f", math.ceil(left*10)/10) or tostring(math.ceil(left))
+            label(text, x, y-0.3, 16, s.width-7)
+        elseif s.kind > 0 and s.kind <= 3 then
+            for i = 1, 3 do
+                if i <= (s.skill.level or 0) then g.setColor(255, 208, 77)
+                else g.setColor(75, 67, 87) end
+                g.rectangle("fill", x-7+(i-1)*5, y+14, 4, 2)
+            end
+        end
+    end
+    local function draw_panel(self, entity)
+        if entity ~= owner then build(entity) end
+        if #slots == 0 then return end
+        local x, y = (self.size.x - span) / 2, -22
+        local mx, my = self:screen_to_view(love.mouse.getPosition())
+        local now, hover = game.store.tick_ts
+        g.setFont(font)
+        g.setLineStyle("smooth")
+        g.setColor(19, 16, 29, 249)
+        g.rectangle("fill", x-6, y-20, span+12, 41, 5, 5)
+        g.setColor(119, 114, 139)
+        g.rectangle("fill", x-4, y-18.5, span+8, 38, 4, 4)
+        g.setColor(39, 36, 54)
+        g.rectangle("fill", x-3, y-17, span+6, 35, 3, 3)
+        for _, s in ipairs(slots) do
+            local cx = x + s.x
+            local hot = math.abs(mx - cx) <= s.width/2 and math.abs(my-y) <= 15
+            if hot then hover = s end
+            draw_slot(s, cx, y, now, hot)
+        end
+        if hover then show_skill(self, hover, x + hover.x, now) end
+    end
+
+    function gui:comfort_panel_hit(x, y)
+        if not owner or self.selected_entity ~= owner or bar.hidden or self.gui_hud_hidden or
+            not game.store or game.store.paused or (owner.health and owner.health.dead) then return false end
+        local mx, my = bar:screen_to_view(x, y)
+        return math.abs(mx - bar.size.x / 2) <= span / 2 + 6 and my >= -42 and my <= -1
+    end
+    local draw_children = bar._draw_children
+    bar._comfort_skills = true
+    function bar:_draw_children(...)
+        draw_children(self, ...)
+        local e = gui.selected_entity
+        if not e or not e.hero or gui.gui_hud_hidden or not game.store or game.store.paused
+            or (e.health and e.health.dead) then return end
+        g.push("all")
+        local success, err = pcall(draw_panel, self, e)
+        g.pop()
+        if not success then
+            gui.comfort_panel_hit = nil
+            self._draw_children = draw_children
+            print("[GenesisComfort] Hero panel: " .. tostring(err))
+        end
+    end
+end
+
+local function set_borderless_video()
+    local window = love.window
+    local width, height, flags = window.getMode()
+    local display = flags.display or main.params.display or 1
+    local desktop_width, desktop_height = window.getDesktopDimensions(display)
+    if desktop_width and desktop_height and desktop_width > 0 and desktop_height > 0 then
+        width, height = desktop_width, desktop_height
+    end
+
+    local options = {
+        display = display,
+        fullscreen = false,
+        borderless = true,
+        resizable = false,
+        centered = false,
+        vsync = true,
+        msaa = flags.msaa,
+        highdpi = flags.highdpi,
+    }
+    local set_mode = window.updateMode or window.setMode
+    if not set_mode(width, height, options) then return end
+    window.setPosition(0, 0, display)
+
+    local render_width, render_height = love.graphics.getDimensions()
+    main.params.width, main.params.height = render_width, render_height
+    main.params.fullscreen, main.params.borderless = false, true
+    main.params.vsync = true
+    if type(MAX_SCREEN_ASPECT) == "number" and render_height > 0 then
+        MAX_SCREEN_ASPECT = math.max(MAX_SCREEN_ASPECT, render_width / render_height + 0.000001)
+    end
+    local director = main.handler
+    if director and director.reset_screen_params then
+        director:reset_screen_params()
+    end
+end
+
+function mod:init()
+    if self.initialized then return end
+    self.initialized = true
+    set_borderless_video()
+    local game = require("game")
+    local signal = require("hump.signal")
+    preserve_mod_setting()
+    bind_targeting(game)
+    signal.register("game-start", function()
+        local camera = game.camera
+        if camera and camera.min_zoom > camera.max_zoom then
+            -- The desktop zoom cap was sized for 16:9. Preserve zoom-in on wider displays.
+            camera.max_zoom = camera.min_zoom + 0.2
+            camera:clamp()
+        end
+        bind_battle(game)
+        bind_orders(game)
+        bind_hud(game)
+        bind_hero_panel(game)
+    end)
+end
+
+custom_script = mod
+return mod
