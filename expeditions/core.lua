@@ -1,4 +1,4 @@
-local R={pack={},failed={},version="0.2.0"}
+local R={pack={},failed={},version="0.2.1"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil
@@ -12,7 +12,7 @@ local function call(name,fn,...)
     R.log(name.." ERROR "..tostring(res))
 end
 -- @MODULES@
-local parts={"levels","roads","land","heroes","arsenal","company","talents","ui"}
+local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","ui"}
 local function setup(game)
     R.game=game
     for _,k in ipairs(parts) do
@@ -41,7 +41,7 @@ local function start(game)
             if child==gui.layer_gui and R.battle==game.store then
                 local g=love.graphics
                 g.push("all") g.origin() g.setShader()
-                for _,k in ipairs({"arsenal","company","talents"}) do
+                for _,k in ipairs({"arsenal","fieldworks","company","talents"}) do
                     local m=R.pack[k]
                     if m then call(k..".draw",m.draw,R,game) end
                 end

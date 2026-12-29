@@ -16,7 +16,9 @@ here = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("game_dir", type=Path)
 parser.add_argument("--write", action="store_true", help="replace levels.csv and risk.csv next to this script")
+parser.add_argument("--difficulty", type=int, choices=range(1,5), default=2, help="Difficulty for a fresh read-only comparison")
 args = parser.parse_args()
+if args.write and args.difficulty!=2: parser.error("The original report uses difficulty 2")
 g = args.game_dir.resolve()
 z = zipfile.ZipFile(g / "main.kra")
 names = z.namelist()
@@ -89,6 +91,7 @@ store={level_name='level03',level_idx=3,level_mode=1}
 
 z.close()
 
+run('difficulty='+str(args.difficulty))
 raw = run(r'''
 local M=assert(loadstring(modsrc))()
 local roads=assert(loadstring(roadsrc))()
@@ -101,7 +104,7 @@ for _,family in pairs(b.enemies) do
   for k,v in pairs(family) do if type(v)=='table' and v.hp then enemy[k]=v end end
  end
 end
-local function tier(v) if type(v)=='table' then return v[2] or v[1] else return v end end
+local function tier(v) if type(v)=='table' then return v[difficulty] or v[2] or v[1] else return v end end
 local out={}
 local function note(...) out[#out+1]=table.concat({...},'\t') end
 local R={log=function(s) assert(not s:match('fallback'),s) end}
@@ -171,12 +174,12 @@ local function scan(id,mode)
      local health=tier(unit.hp)
      local armor=tier(unit.armor) or 0
      if mode=='frontier' and wave==12 then
-      if id==3 and k=='dark_slayer' and s.pi==2 then health=math.max(health,4050); armor=math.min(armor,.65); bosses=bosses+1; assert(math.abs(t-19)<.01) end
-      if id==6 and k=='troll_crusher' and s.pi==3 then health=math.max(health,4850); bosses=bosses+1; assert(math.abs(t-18)<.01) end
+      if id==3 and k=='dark_slayer' and s.pi==2 then health=math.max(health,math.floor(4050*(.8+.1*difficulty))); armor=math.min(armor,.65); bosses=bosses+1; assert(math.abs(t-19)<.01) end
+      if id==6 and k=='troll_crusher' and s.pi==3 then health=math.max(health,math.floor(4850*(.8+.1*difficulty))); bosses=bosses+1; assert(math.abs(t-18)<.01) end
      end
      local regen=mode=='base' and unit.regeneration
      note('S',t,k,s.pi,span+1,health,armor,tier(unit.magic_armor) or 0,
-       tier(unit.speed),tier(unit.gold),regen and (tier(regen.health) or 0)/(tier(regen.cooldown) or 1) or 0)
+       tier(unit.speed)*(difficulty==4 and 1.1 or 1),math.floor(tier(unit.gold)*(difficulty==1 and 1.2 or 1)+.5),regen and (tier(regen.health) or 0)/(tier(regen.cooldown) or 1) or 0)
      spawns=spawns+1
     end
    end
@@ -322,11 +325,16 @@ for key,s in stats.items():
                           decimal(before['rate']) if before else '',decimal(d['rate']),warning,special])
 for key, data in stats.items():
     mode, i = key
-    if mode in ('campaign','mission') and i in (9,10,12,13):
+    if args.difficulty==2 and mode in ('campaign','mission') and i in (9,10,12,13):
         assert data['risk'] >= stats['base',i]['risk'], f"Winter scenario under target: {key}"
 assert len(levels)==34
 assert len(risks)==1+sum(len(c['waves']) for (mode,i),c in cases.items() if mode!='base')
 assert all(len(row)==len(report[0]) for report in (levels,risks) for row in report)
+for key,case in cases.items():
+    if key[0]!='base':
+        assert math.isfinite(stats[key]['risk']) and stats[key]['n']>0 and case['gold']>=0
+print("Difficulty",args.difficulty,"checked",len(levels)-1,"scenarios and",len(risks)-1,"waves")
+if args.difficulty!=2: raise SystemExit(0)
 for report,filename in [(levels,'levels.csv'),(risks,'risk.csv')]:
     if args.write:
         with (here/filename).open('w',encoding='utf-8-sig',newline='') as f:

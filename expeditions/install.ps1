@@ -1,5 +1,6 @@
 ﻿param(
-    [Parameter(Mandatory=$true)][string]$GameDirectory
+    [Parameter(Mandatory=$true)][string]$GameDirectory,
+    [ValidateRange(0,4)][int]$Difficulty=0
 )
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
@@ -23,21 +24,40 @@ if (!$settings.Contains('"GenesisComfort"')) {throw 'Could not configure the sep
 $utf8=[Text.UTF8Encoding]::new($false)
 $saveFiles=@(Get-ChildItem -LiteralPath $src -Filter 'slot_*.lua' -File)
 if ($saveFiles.Count -lt 1) {throw 'No source profile'}
+$campaign=Join-Path $env:APPDATA 'GenesisExpeditionsCampaign'
+if ($Difficulty -eq 0) {
+    $source=Join-Path $campaign 'slot_1.lua'
+    if (!(Test-Path -LiteralPath $source)) { $source=($saveFiles|Sort-Object Name|Select-Object -First 1).FullName }
+    $Difficulty=2
+    if ([IO.File]::ReadAllText($source) -match '(?m)^\s*\["difficulty"\]\s*=\s*([1-4])\s*;') {
+        $Difficulty=[int]$Matches[1]
+    }
+}
+$tiers=@('1  Лёгкая','2  Обычная','3  Сложная','4  Невозможная')
+$selector=Join-Path $release 'Выбор сложности'
 $wsh=New-Object -ComObject WScript.Shell
-function New-ExpeditionEntry([string]$label,[string]$identity,[int]$level,[string]$directory) {
+function New-ExpeditionEntry([string]$label,[string]$identity,[int]$level,[string]$directory,[int]$tier=$Difficulty) {
+    [IO.Directory]::CreateDirectory($directory)|Out-Null
     $location=Join-Path $directory ($label+'.lnk')
     $link=$wsh.CreateShortcut($location)
     $arguments="-identity $identity -custom_script GenesisComfort"
-    if($level -gt 0){$arguments+=" -level $level"}
+    if($level -gt 0){$arguments+=" -level $level -diff $tier"}
     $link.TargetPath=$exe
     $link.WorkingDirectory=$GameDirectory
     $link.Arguments=$arguments
     $link.IconLocation="$exe,0"
-    $link.Description="Genesis Expeditions 0.2.0 | $label"
+    $link.Description="Genesis Expeditions 0.2.1 | $label"
+    if($level -gt 0){$link.Description+=" | "+$tiers[$tier-1]}
     $link.Save()
     $readback=$wsh.CreateShortcut($location)
     if($readback.TargetPath -ne $exe -or $readback.Arguments -ne $arguments -or $readback.WorkingDirectory -ne $GameDirectory) {throw "Shortcut failed $location"}
     Write-Output "$label $arguments"
+    if($level -gt 0 -and $directory -in @($release,$links)){
+        for($d=1;$d -le 4;$d++){
+            $choice=Join-Path $selector $tiers[$d-1]
+            New-ExpeditionEntry $label $identity $level $choice $d
+        }
+    }
 }
 foreach ($mode in @('Frontier','Campaign','Siege')) {
     $identity='GenesisExpeditions'+$mode
@@ -74,4 +94,10 @@ foreach ($mode in @('Frontier','Campaign','Siege')) {
         }
     }
 }
+$guide=Join-Path $release 'Начать здесь.txt'
+if(!(Test-Path -LiteralPath $guide) -or (Get-FileHash -LiteralPath $guide).Hash -eq 'B4606F0E3A0C265BDA4F7E306A03FBA2340FF3796A5E64D1E932637FCE1D312B'){
+    [IO.File]::WriteAllText($guide,[IO.File]::ReadAllText((Join-Path $root 'START-RU.txt')),[Text.UTF8Encoding]::new($true))
+}
+$display=$tiers[$Difficulty-1]
+[IO.File]::WriteAllText((Join-Path $selector 'Как выбрать.txt'),"В кампании сложность меняется в самой игре. Для отдельного боя открой папку нужной сложности и дважды нажми ярлык. Быстрые ярлыки в основной папке и дополнительных миссиях используют параметр «$display», зафиксированный во время установки.",[Text.UTF8Encoding]::new($true))
 Write-Output "Script SHA256 $hash"

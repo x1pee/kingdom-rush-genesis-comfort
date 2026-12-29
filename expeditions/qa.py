@@ -7,7 +7,8 @@ name='GenesisRQA_'+uuid.uuid4().hex[:12]
 qa=profile.parent/name
 run_id=sys.argv[1]
 assert re.fullmatch(r'[A-Za-z0-9_-]+',run_id)
-candidate=(root/'build/GenesisComfort.lua') if 'base' not in run_id else profile/'GenesisComfort.lua'
+candidate=root/('candidate' if os.environ.get('GENESIS_CANDIDATE')=='1' else 'build')/'GenesisComfort.lua'
+if 'base' in run_id: candidate=profile/'GenesisComfort.lua'
 out=root/'check'/(run_id+'.txt')
 out.parent.mkdir(exist_ok=True)
 out.write_text('','utf8')
@@ -47,12 +48,16 @@ try:
     code='if love.audio then love.audio.setVolume(0) end\n'+code
     (qa/'TrialProbe.lua').write_text(code,'utf-8')
     options=['-level',sys.argv[3]] if sys.argv[3]!='menu' else []
+    if len(sys.argv)>5:
+        diff=int(sys.argv[5])
+        assert 1<=diff<=4
+        options+=['-diff',str(diff)]
     if 'siege' in run_id: (qa/'Expeditions.txt').write_text('siege','ascii')
     if 'frontier' in run_id:
         (qa/'Expeditions.txt').write_text('frontier','ascii')
         shutil.copytree(root/'assets',qa/'assets')
     cmd=c.create_unicode_buffer(subprocess.list2cmdline([str(game),'-identity',name,'-custom_script','TrialProbe',*options]))
-    if not create(str(game),cmd,None,None,False,0x08000000,None,str(game.parent),c.byref(start),c.byref(info)):
+    if not create(str(game),cmd,None,None,False,0x08004000,None,str(game.parent),c.byref(start),c.byref(info)):
         raise c.WinError(c.get_last_error())
     close(info.thread)
     if wait(info.process,int(sys.argv[4]) if len(sys.argv)>4 else 54000)!=0:

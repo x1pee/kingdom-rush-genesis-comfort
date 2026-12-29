@@ -1445,7 +1445,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.2.0"}
+local R={pack={},failed={},version="0.2.1"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil
@@ -4205,6 +4205,331 @@ return M
 
 end)()
 
+R.pack.fieldworks=(function()
+-- Two relocatable, mutually supporting field emplacements. Neither replaces a native tower.
+local M={}
+local E=require("entity_db")
+local P=require("path_db")
+local band=require("bit").band
+local min,max,floor=math.min,math.max,math.floor
+local g=love.graphics
+local function range(p,q) return (p.x-q.x)^2+((p.y-q.y)/.76)^2 end
+local function active(v)
+    local n=v.nav_path
+    return v.enemy and n and n.pi and n.ni and v.pos and v.health and not v.health.dead and
+        v.health.hp>0 and not v.health.ignore_damage and not v.pending_removal and
+        not (v.vis and F_RANGED and band(v.vis.bans or 0,F_RANGED)~=0) and P:is_node_valid(n.pi,n.ni)
+end
+local function damage(R,a,e,v,kind)
+    local d=E:create_entity("damage")
+    d.target_id=e.id d.source_id=a.id
+    d.damage_type=kind d.value=floor(v+.5)
+    table.insert(R.battle.damage_queue,d)
+end
+function M.start(R,game)
+    local st=game.store
+    local level=st.level_idx
+    if R.frontier and st.level_mode==GAME_MODE_CAMPAIGN and (level==3 or level==6) then level=17 end
+    R.field=nil
+    if st.level_mode~=GAME_MODE_CAMPAIGN or not level or level<1 or level>24 then return end
+    local force=({9,14,16,19,24,28,30,31,34,36,39,41,44,47,50,53,56,60,55,59,61,64,67,70})[level]
+    R.field={when=0,mode=nil,
+        b={name="Дозорная башня",key="b",power=force,r=220,period=1.05,delay=12,ready=0,cycle=0},
+        v={name="Огненный маяк",key="v",power=floor(force*1.65),r=197,period=1.85,delay=14,ready=0,cycle=0}}
+end
+local function valid(R,key,p)
+    if not R.field or not R.field[key] or not p or not p.x then return false end
+    local old=R.field[key]
+    if old.ready>R.time then return false end
+    local other=key=="b" and R.field.v or R.field.b
+    if other.p and range(other.p,p)<52^2 then return false end
+    local near=false
+    for _,e in pairs(R.battle.entities) do
+        if e.tower and e.pos then
+            local r=range(e.pos,p)
+            if r<49^2 then return false end
+            if r<280^2 then near=true end
+        end
+    end
+    return near
+end
+function M.place(R,key,p)
+    if not valid(R,key,p) then return false end
+    local t=R.field[key]
+    t.p={x=p.x,y=p.y}
+    t.ready=R.time+t.delay t.fire=R.time+1.35
+    t.cycle=0 t.born=R.time t.targets=nil t.angle=0 t.shots=t.shots or 0
+    R.field.mode=nil
+    return true
+end
+local function operator(R)
+    local source=R.pet and R.pet.e
+    if source and source.health and not source.health.dead and source.health.hp>0 then return source end
+    for _,e in pairs(R.battle.entities) do
+        if e.hero and not e.enemy and e.health and not e.health.dead and e.health.hp>0 then return e end
+    end
+end
+-- Explicit second use after the purchase. Preserve the charge on an empty field.
+function M.seconds(left)
+    -- Avoid showing a phantom extra second immediately after the cast.
+    if left<=0 then return 0 end
+    return max(1,math.ceil(left-1e-6))
+end
+function M.special(R,key,focus)
+    local f=R.field
+    local t=f and f[key]
+    if not t or not t.master or R.battle.paused or R.battle.game_outcome then return false,"Сначала улучши башню" end
+    if focus and key~="b" then return false,"Только для дозорной башни" end
+    if t.cool and t.cool>R.time then return false,"Перезарядка   "..M.seconds(t.cool-R.time).." с" end
+    local source=operator(R)
+    if not source then return false,"Командир ещё не в бою" end
+    local list={}
+    for _,e in pairs(R.battle.entities) do
+        if active(e) and (not focus or range(e.pos,t.p)<=t.r*t.r) then
+            local n=e.nav_path
+            list[#list+1]={v=e,left=P:nodes_to_goal(n.pi,n.spi or 1,n.ni)}
+        end
+    end
+    if #list==0 then return false,focus and "Нет цели в радиусе" or "Нет цели" end
+    table.sort(list,function(a,b)
+        if key=="b" and a.v.health.hp~=b.v.health.hp then return a.v.health.hp>b.v.health.hp end
+        if a.left~=b.left then return a.left<b.left end
+        return a.v.id<b.v.id
+    end)
+    t.burst={} t.burst_time=R.time t.focus=focus
+    if key=="b" then
+        -- A single local target trades map-wide coverage for a concentrated shot.
+        for i=1,(focus and 3 or min(3,#list)) do
+            local v=list[focus and 1 or i].v
+            local n=t.power*7+min(2100,v.health.hp_max*.14)
+            damage(R,source,v,n,DAMAGE_TRUE)
+            t.burst[i]={x=v.pos.x,y=v.pos.y}
+        end
+    else
+        local seen={}
+        for _,a in ipairs(list) do
+            local p=a.v.pos
+            if not seen[a.v] then
+                t.burst[#t.burst+1]={x=p.x,y=p.y}
+                for _,b in ipairs(list) do
+                    local e=b.v
+                    if not seen[e] and range(e.pos,p)<107^2 then
+                        seen[e]=true
+                        damage(R,source,e,t.power*4.5,DAMAGE_MAGICAL)
+                    end
+                end
+                if #t.burst==3 then break end
+            end
+        end
+    end
+    t.cool=R.time+(key=="b" and 29 or 32)
+    return true,focus and "Залп в упор" or key=="b" and "Осадная стрела" or "Огни застав"
+end
+function M.cost(key) return key=="b" and 340 or 380 end
+function M.upgrade(R,key)
+    local f=R.field
+    local t=f and f[key]
+    if not t or not t.p then return false,"Сначала поставь башню" end
+    if t.master then return false,"Улучшение уже куплено" end
+    local price=M.cost(key)
+    local st=R.battle
+    if st.paused or st.game_outcome or not st.player_gold or st.player_gold<price then
+        return false,"Нужно монет  "..price
+    end
+    st.player_gold=st.player_gold-price
+    t.master=true f.mode=nil
+    return true,key=="b" and "Осадный клин" or "Огненный след"
+end
+function M.aim(R,key)
+    local field=R.field
+    if not field or not field[key] then return false end
+    if field[key].ready>R.time then return true end
+    if field.mode==key then field.mode=nil else field.mode=key end
+    if R.pet then R.pet.selected=false end
+    return true
+end
+function M.tick(R,game,dt)
+    local s=R.field
+    if not s or dt<=0 or R.time<s.when then return end
+    s.when=R.time+.085
+    if game.game_gui.mode~="IDLE" then s.mode=nil end
+    if not s.b.p and not s.v.p then return end
+    local source=operator(R)
+    if not source then return end
+    for _,key in ipairs({"b","v"}) do
+        local t=s[key]
+        if t.trail and R.time>=t.trail.next then
+            local ash=t.trail
+            local count=0
+            for _,e in pairs(R.battle.entities) do
+                if e.enemy and e.pos and range(ash.p,e.pos)<96^2 and active(e) then
+                    damage(R,source,e,t.power*.7,DAMAGE_MAGICAL)
+                    count=count+1
+                    if count>=7 then break end
+                end
+            end
+            ash.n=ash.n-1 ash.next=R.time+.55
+            if ash.n<=0 then t.trail=nil end
+        end
+        if t.p and t.fire<=R.time then
+            local list={}
+            for _,e in pairs(R.battle.entities) do
+                if e.enemy and e.pos and range(t.p,e.pos)<=t.r*t.r and active(e) then
+                    local n=e.nav_path
+                    list[#list+1]={e=e,left=P:nodes_to_goal(n.pi,n.spi or 1,n.ni)}
+                end
+            end
+            if #list>0 then
+                table.sort(list,function(a,b)
+                    if a.left==b.left then return a.e.id<b.e.id end
+                    return a.left<b.left
+                end)
+                t.shots=t.shots+1 t.fired=R.time t.cycle=t.cycle%3+1 t.fire=R.time+t.period
+                t.targets={}
+                local first=list[1].e
+                local power=t.power
+                if key=="b" then
+                    if t.master and t.cycle==3 then
+                        local heavy=first
+                        for _,o in ipairs(list) do
+                            if o.e.health.hp>heavy.health.hp then heavy=o.e end
+                        end
+                        damage(R,source,heavy,power*4+min(470,heavy.health.hp_max*.022),DAMAGE_TRUE)
+                        t.targets[#t.targets+1]={x=heavy.pos.x,y=heavy.pos.y}
+                    end
+                    local arrows=t.cycle==3 and 5 or 2
+                    for i=1,min(arrows,#list) do
+                        local e=list[i].e
+                        damage(R,source,e,power*(i==1 and 1.65 or 1),t.cycle==3 and DAMAGE_TRUE or DAMAGE_PHYSICAL)
+                        t.targets[#t.targets+1]={x=e.pos.x,y=e.pos.y}
+                    end
+                else
+                    local best,count=first,0
+                    for i=1,min(9,#list) do
+                        local n=0
+                        for _,o in ipairs(list) do if range(o.e.pos,list[i].e.pos)<79^2 then n=n+1 end end
+                        if n>count then best,count=list[i].e,n end
+                    end
+                    local n=0
+                    for _,o in ipairs(list) do
+                        if range(o.e.pos,best.pos)<79^2 then
+                            damage(R,source,o.e,power*(count==1 and 2 or 1),DAMAGE_MAGICAL)
+                            n=n+1
+                            if n==6 then break end
+                        end
+                    end
+                    t.targets[1]={x=best.pos.x,y=best.pos.y}
+                    if t.master then t.trail={p=t.targets[1],n=3,next=R.time+.5} end
+                end
+                local p=t.targets[1]
+                t.angle=math.atan2(-(p.y-t.p.y)+9,p.x-t.p.x)
+            end
+        end
+    end
+end
+local ink={48,29,25}
+local metal={98,128,139}
+local gold={233,164,62}
+local glow={255,237,157}
+local timber={144,76,45}
+local stone={183,162,124}
+local function line(c,w,...) g.setColor(c) g.setLineWidth(w) g.line(...) end
+local function block(c,...)
+    g.setColor(c) g.polygon("fill",...)
+    g.setColor(ink) g.setLineWidth(1.3) g.polygon("line",...)
+end
+local function post(t,tm)
+    local lift=t.born and min(1,(tm-t.born)*1.5) or 1
+    local r=t.fired and max(0,1-(tm-t.fired)/.34) or 0
+    g.setColor(35,21,17,94) g.ellipse("fill",0,1,23,8,24)
+    g.scale(1,max(.02,lift))
+    block(stone,-19,0,-15,-9,15,-9,19,0,10,5,-11,5)
+    block(metal,-14,-2,-10,-20,11,-20,14,-2,7,1,-7,1)
+    block(timber,-5,1,-4,-12,4,-12,5,1)
+    line(ink,2,-13,-6,-5,-5) line(ink,2,6,-5,13,-6)
+    block(gold,-16,-20,-11,-24,11,-24,16,-20,15,-15,-15,-15)
+    if t.master then
+        block(glow,-4,-10,0,-15,4,-10,0,-5)
+    end
+    if t.key=="b" then
+        g.translate(0,-21) g.rotate(t.angle)
+        g.translate(-r*4,0)
+        line(ink,6,-12,0,18,0) line(timber,3,-11,0,18,0)
+        line(ink,5,-3,-14,7,-9,10,0,7,9,-3,14)
+        line(gold,2.4,-3,-14,7,-9,10,0,7,9,-3,14)
+        line(ink,1,-3,-14,-9,0,-3,14)
+        block(glow,12,-4,23,0,12,4)
+        g.setColor(ink) g.circle("fill",-2,0,4)
+        g.setColor(t.cycle==2 and glow or gold) g.circle("fill",-2,0,2.7)
+    else
+        local h=math.sin(tm*7)*2+r*6
+        block({190,66,34},-10,-22,-9,-34,-4,-30,2,-44-h,10,-29,8,-21,0,-18)
+        g.setColor(255,157,25) g.polygon("fill",-7,-24,1,-37-h,6,-27,4,-22,-4,-22)
+        g.setColor(glow) g.ellipse("fill",0,-26,3.8,5+r*1.4)
+        block(timber,-13,-25,-7,-19,7,-19,13,-25,10,-16,-10,-16)
+        line(gold,2,-9,-19,9,-19)
+    end
+end
+function M.draw(R,game)
+    local s=R.field
+    if not s then return end
+    local gui=game.game_gui
+    local zoom=game.camera.zoom*game.game_scale
+    g.push("all") g.setLineJoin("bevel")
+    for _,t in ipairs({s.b,s.v}) do
+        if t.p then
+            local x,y=gui:g2s(t.p)
+            g.push() g.translate(x,y) g.scale(zoom) post(t,R.time) g.pop()
+            if t.burst and R.time-t.burst_time<.56 then
+                local fraction=(R.time-t.burst_time)/.56
+                for i,target in ipairs(t.burst) do
+                    local a,b=gui:g2s(target)
+                    if t.key=="b" then
+                        local delta=t.focus and (i-2)*zoom*10 or 0
+                        line({255,241,172,226*(1-fraction)},zoom*2.6,x,y-25*zoom,(x+a)/2+delta,(y+b)/2-19*zoom-delta,a,b-12*zoom)
+                    else
+                        g.setColor(255,154,46,242*(1-fraction)) g.setLineWidth(zoom*2)
+                        local radius=107*zoom*min(1,fraction*2+.04)
+                        g.ellipse("line",a,b,radius,radius*.76)
+                    end
+                end
+            end
+            if t.trail then
+                local tx,ty=gui:g2s(t.trail.p)
+                g.setColor(238,117,43,20+6*t.trail.n)
+                g.ellipse("fill",tx,ty,96*zoom,73*zoom)
+                g.setColor(246,131,38,120) g.setLineWidth(zoom)
+                g.ellipse("line",tx,ty,96*zoom,73*zoom)
+            end
+            local elapsed=t.fired and R.time-t.fired or 10
+            if elapsed<.3 and t.targets then
+                local f=elapsed/.3
+                for _,p in ipairs(t.targets) do
+                    local a,b=gui:g2s(p)
+                    local c=t.key=="b" and {255,233,163,193*(1-f)} or {255,145,27,222*(1-f)}
+                    line(c,zoom*2,x,y-22*zoom,a,b-12*zoom)
+                    if t.key=="v" then
+                        g.setColor(c) g.ellipse("line",a,b,zoom*f*79,zoom*f*60)
+                    end
+                end
+            end
+        end
+    end
+    if s.mode and not game.store.paused then
+        local x,y=love.mouse.getPosition()
+        local ctx=battle_point(game,x,y)
+        local tx,ty
+        if ctx then tx,ty=gui:s2g(ctx) end
+        g.setColor(tx and valid(R,s.mode,{x=tx,y=ty}) and {159,238,85,155} or {249,79,49,185})
+        local radius=s[s.mode].r*zoom
+        g.setLineWidth(zoom*1.4) g.ellipse("line",x,y,radius,radius*.76,64)
+        g.circle("fill",x,y,6*zoom)
+    end
+    g.pop()
+end
+return M
+end)()
+
 R.pack.talents=(function()
 -- Battle-only specializations. No writes to templates or temporary changes
 -- to armour, immunity, damage factors, attack schedules or control flags.
@@ -4576,11 +4901,31 @@ function M.tick(R,game)
     end
     if not ready(R,game) then u.open=false end
 end
-local translate={["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
+local translate={["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
 function M.key(R,game,k,rep)
     if not ready(R,game) or type(k)~="string" then return end
     k=translate[k] or k
     local u,a=R.ui,R.pet
+    local field=R.field
+    if field and not u.open and (k=="b" or k=="v") and game.game_gui.mode=="IDLE" then
+        if not rep then
+            if k=="b" and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")) then
+                local _,msg=R.pack.fieldworks.special(R,k,true)
+                u.notice=msg u.noticeEnd=R.time+1.8
+            elseif love.keyboard.isDown("lshift") or love.keyboard.isDown("rshift") then
+                local action=field[k].master and R.pack.fieldworks.special or R.pack.fieldworks.upgrade
+                local _,msg=action(R,k)
+                u.notice=msg u.noticeEnd=R.time+1.8
+            else
+                R.pack.fieldworks.aim(R,k)
+            end
+        end
+        return true
+    end
+    if field and field.mode then
+        field.mode=nil
+        if k=="escape" or k=="s" then return true end
+    end
     if k=="c" or (u.open and k=="escape") then
         if not rep then open(R,game) end
         return true
@@ -4615,11 +4960,15 @@ function M.key(R,game,k,rep)
         elseif k:match("^[1-9qwe]$") then a.selected=false end
     end
 end
-local function boxes(a,u,w,h)
+local function boxes(a,u,w,h,field)
     local boxes={}
     local function add(x,y,width,height,act) boxes[#boxes+1]={x,y,width,height,act} end
     local right=w-103
     add(right-135,4,135,42,"c")
+    if field and not u.open then
+        local left=a and right-344 or right-135
+        add(left-99,4,47,42,"b") add(left-49,4,46,42,"v")
+    end
     if a then
         add(right-344,4,147,42,"t")
         add(right-194,4,56,42,"r")
@@ -4640,7 +4989,7 @@ function M.press(R,game,x,y,b)
     if not ready(R,game) then return end
     local z,w,h=metrics()
     local a,u=R.pet,R.ui
-    for _,box in ipairs(boxes(a,u,w,h)) do
+    for _,box in ipairs(boxes(a,u,w,h,R.field)) do
         local bx,by,bw,bh,act=unpack(box)
         if inside(bx,by,bw,bh,x/z,y/z) then
             if b==1 then
@@ -4652,6 +5001,17 @@ function M.press(R,game,x,y,b)
         end
     end
     if u.open then u.open=false return true end
+    if R.field and R.field.mode then
+        if b==2 then R.field.mode=nil return true end
+        local ctx=battle_point(game,x,y)
+        if b==1 and ctx then
+            local tx,ty=game.game_gui:s2g(ctx)
+            if not R.pack.fieldworks.place(R,R.field.mode,{x=tx,y=ty}) then
+                u.notice="Нужно свободное место" u.noticeEnd=R.time+1.25
+            end
+        elseif b==1 then R.field.mode=nil return false end
+        return true
+    end
     if a and a.e then
         local gui=game.game_gui
         local ctx=battle_point(game,x,y)
@@ -4755,7 +5115,7 @@ function M.draw(R,game)
         end
         text(b,"С    закрыть     ·     Бой продолжается",w/2,y+438,17,ivory,684)
     end
-    for _,box in ipairs(boxes(a,u,w,h)) do
+    for _,box in ipairs(boxes(a,u,w,h,R.field)) do
         local x,y,bw,bh,act=unpack(box)
         local hover=inside(x,y,bw,bh,mx,my)
         if type(act)=="number" then
@@ -4768,11 +5128,22 @@ function M.draw(R,game)
         else
             local on=act=="t" and a.selected or act=="c" and (u.points>0 or not a)
             panel(x,y,bw,bh,on and {89,62,39} or shale,(on or hover) and gold or ochre)
-            if act=="c" then
+            if act=="b" or act=="v" then
+                local t=R.field[act]
+                local wait=t.ready-R.time
+                local label=wait>0 and R.pack.fieldworks.seconds(wait).."с" or act:upper()
+                text(f,label,x+bw/2,y+9,21,wait>0 and silver or (R.field.mode==act and jade or gold),bw-9)
+                if t.master then
+                    local f=t.cool and 1-max(0,t.cool-R.time)/(act=="b" and 29 or 32) or 1
+                    g.setColor(f<1 and edge or jade)
+                    g.rectangle("fill",x+9,y+bh-9,(bw-18)*f,2.5)
+                end
+                if hover then hint=t end
+            elseif act=="c" then
                 text(f,a and "C   Приказы  "..u.points or "C   Капитан",x+bw/2,y+9,21,on and gold or ivory,bw-19)
             elseif act=="r" then
                 local wait=a.e and a.ready or a.respawn
-                text(f,wait>R.time and math.ceil(wait-R.time).."с" or "R",x+bw/2,y+8,22,wait>R.time and silver or jade,bw-12)
+                text(f,wait>R.time and R.pack.fieldworks.seconds(wait-R.time).."с" or "R",x+bw/2,y+8,22,wait>R.time and silver or jade,bw-12)
                 if hover then hint=a.card.skill.."    ·    "..a.card.cd.." с" end
             else
                 R.pack.art.actor(a.card.key,x+24,y+36,.9,1,R.time,false,0)
@@ -4784,19 +5155,43 @@ function M.draw(R,game)
         end
     end
     if not u.open then
-        if hint then
+        if type(hint)=="table" then
+            local t=hint
+            panel(right-442,50,365,t.master and t.key=="b" and 232 or 193,shale,ochre)
+            text(f,t.name,right-259,59,22,gold,330)
+            local sentence=t.key=="b" and "Два болта, каждый третий залп пробивает броню и задевает до пяти целей." or "Бьёт по скоплению до шести целей. Если цель одна, урон удваивается."
+            wrap(b,sentence,right-259,87,333,17,ivory,3)
+            local first=t.key=="b" and math.floor(t.power*1.65+.5) or t.power
+            text(b,string.format("Урон %d   ·   %.2f с   ·   Перенос %d с",first,t.period,t.delay),right-259,145,17,jade,334)
+            local effect=t.key=="b" and "Третий залп бьёт и самую живучую цель." or "После удара земля обжигает врагов трижды."
+            local prompt=t.master and "Активно" or ("Shift + "..t.key:upper().."    "..R.pack.fieldworks.cost(t.key).." монет")
+            if t.master then
+                local seconds=R.pack.fieldworks.seconds((t.cool or 0)-R.time)
+                prompt="Shift + "..t.key:upper().."   "..(seconds>0 and (seconds.." с") or "Готово")
+                effect=t.key=="b" and "Раз в 29 с бьёт три самые живучие цели сквозь броню." or "Раз в 32 с поджигает до трёх групп у выхода."
+            end
+            text(f,prompt,right-259,169,18,gold,332)
+            wrap(b,effect,right-259,193,329,16,ivory,2)
+            if t.master and t.key=="b" then
+                wrap(b,"Ctrl + B    Те же три стрелы в одну сильную цель в радиусе. Общая перезарядка.",right-259,233,329,16,jade,2)
+            end
+        elseif hint then
             panel(right-343,50,341,113,shale,ochre)
             text(f,hint,right-172,60,21,gold,309)
             wrap(b,mx>right-197 and a.card.desc or a.card.passive,right-172,91,309,18,ivory,3)
+        elseif R.field and R.field.mode and not (u.notice and R.time<u.noticeEnd) then
+            panel(right-370,50,369,36,shale,ochre)
+            text(b,"ЛКМ   поставить       ПКМ   отменить",right-186,58,18,ivory,340)
         elseif u.notice and R.time<u.noticeEnd then
             panel(right-256,51,255,36,shale,ochre)
             text(b,u.notice,right-129,58,18,gold,232)
         end
         local boss=R.boss
         if boss and boss.e then
-            panel(w/2-123,4,246,43,shale,ochre)
-            text(f,boss.name,w/2,7,19,gold,224)
-            g.setColor(220,64,42,255) g.rectangle("fill",w/2-106,32,212*boss.e.health.hp/boss.e.health.hp_max,5)
+            local bx=w<1350 and w/2-68 or w/2
+            panel(bx-123,4,246,43,shale,ochre)
+            text(f,boss.name,bx,7,19,gold,224)
+            g.setColor(220,64,42,255) g.rectangle("fill",bx-106,32,212*boss.e.health.hp/boss.e.health.hp_max,5)
         end
     end
 end
@@ -4804,7 +5199,7 @@ return M
 
 end)()
 
-local parts={"levels","roads","land","heroes","arsenal","company","talents","ui"}
+local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","ui"}
 local function setup(game)
     R.game=game
     for _,k in ipairs(parts) do
@@ -4833,7 +5228,7 @@ local function start(game)
             if child==gui.layer_gui and R.battle==game.store then
                 local g=love.graphics
                 g.push("all") g.origin() g.setShader()
-                for _,k in ipairs({"arsenal","company","talents"}) do
+                for _,k in ipairs({"arsenal","fieldworks","company","talents"}) do
                     local m=R.pack[k]
                     if m then call(k..".draw",m.draw,R,game) end
                 end

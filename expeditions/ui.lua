@@ -94,11 +94,31 @@ function M.tick(R,game)
     end
     if not ready(R,game) then u.open=false end
 end
-local translate={["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
+local translate={["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
 function M.key(R,game,k,rep)
     if not ready(R,game) or type(k)~="string" then return end
     k=translate[k] or k
     local u,a=R.ui,R.pet
+    local field=R.field
+    if field and not u.open and (k=="b" or k=="v") and game.game_gui.mode=="IDLE" then
+        if not rep then
+            if k=="b" and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")) then
+                local _,msg=R.pack.fieldworks.special(R,k,true)
+                u.notice=msg u.noticeEnd=R.time+1.8
+            elseif love.keyboard.isDown("lshift") or love.keyboard.isDown("rshift") then
+                local action=field[k].master and R.pack.fieldworks.special or R.pack.fieldworks.upgrade
+                local _,msg=action(R,k)
+                u.notice=msg u.noticeEnd=R.time+1.8
+            else
+                R.pack.fieldworks.aim(R,k)
+            end
+        end
+        return true
+    end
+    if field and field.mode then
+        field.mode=nil
+        if k=="escape" or k=="s" then return true end
+    end
     if k=="c" or (u.open and k=="escape") then
         if not rep then open(R,game) end
         return true
@@ -133,11 +153,15 @@ function M.key(R,game,k,rep)
         elseif k:match("^[1-9qwe]$") then a.selected=false end
     end
 end
-local function boxes(a,u,w,h)
+local function boxes(a,u,w,h,field)
     local boxes={}
     local function add(x,y,width,height,act) boxes[#boxes+1]={x,y,width,height,act} end
     local right=w-103
     add(right-135,4,135,42,"c")
+    if field and not u.open then
+        local left=a and right-344 or right-135
+        add(left-99,4,47,42,"b") add(left-49,4,46,42,"v")
+    end
     if a then
         add(right-344,4,147,42,"t")
         add(right-194,4,56,42,"r")
@@ -158,7 +182,7 @@ function M.press(R,game,x,y,b)
     if not ready(R,game) then return end
     local z,w,h=metrics()
     local a,u=R.pet,R.ui
-    for _,box in ipairs(boxes(a,u,w,h)) do
+    for _,box in ipairs(boxes(a,u,w,h,R.field)) do
         local bx,by,bw,bh,act=unpack(box)
         if inside(bx,by,bw,bh,x/z,y/z) then
             if b==1 then
@@ -170,6 +194,17 @@ function M.press(R,game,x,y,b)
         end
     end
     if u.open then u.open=false return true end
+    if R.field and R.field.mode then
+        if b==2 then R.field.mode=nil return true end
+        local ctx=battle_point(game,x,y)
+        if b==1 and ctx then
+            local tx,ty=game.game_gui:s2g(ctx)
+            if not R.pack.fieldworks.place(R,R.field.mode,{x=tx,y=ty}) then
+                u.notice="Нужно свободное место" u.noticeEnd=R.time+1.25
+            end
+        elseif b==1 then R.field.mode=nil return false end
+        return true
+    end
     if a and a.e then
         local gui=game.game_gui
         local ctx=battle_point(game,x,y)
@@ -273,7 +308,7 @@ function M.draw(R,game)
         end
         text(b,"С    закрыть     ·     Бой продолжается",w/2,y+438,17,ivory,684)
     end
-    for _,box in ipairs(boxes(a,u,w,h)) do
+    for _,box in ipairs(boxes(a,u,w,h,R.field)) do
         local x,y,bw,bh,act=unpack(box)
         local hover=inside(x,y,bw,bh,mx,my)
         if type(act)=="number" then
@@ -286,11 +321,22 @@ function M.draw(R,game)
         else
             local on=act=="t" and a.selected or act=="c" and (u.points>0 or not a)
             panel(x,y,bw,bh,on and {89,62,39} or shale,(on or hover) and gold or ochre)
-            if act=="c" then
+            if act=="b" or act=="v" then
+                local t=R.field[act]
+                local wait=t.ready-R.time
+                local label=wait>0 and R.pack.fieldworks.seconds(wait).."с" or act:upper()
+                text(f,label,x+bw/2,y+9,21,wait>0 and silver or (R.field.mode==act and jade or gold),bw-9)
+                if t.master then
+                    local f=t.cool and 1-max(0,t.cool-R.time)/(act=="b" and 29 or 32) or 1
+                    g.setColor(f<1 and edge or jade)
+                    g.rectangle("fill",x+9,y+bh-9,(bw-18)*f,2.5)
+                end
+                if hover then hint=t end
+            elseif act=="c" then
                 text(f,a and "C   Приказы  "..u.points or "C   Капитан",x+bw/2,y+9,21,on and gold or ivory,bw-19)
             elseif act=="r" then
                 local wait=a.e and a.ready or a.respawn
-                text(f,wait>R.time and math.ceil(wait-R.time).."с" or "R",x+bw/2,y+8,22,wait>R.time and silver or jade,bw-12)
+                text(f,wait>R.time and R.pack.fieldworks.seconds(wait-R.time).."с" or "R",x+bw/2,y+8,22,wait>R.time and silver or jade,bw-12)
                 if hover then hint=a.card.skill.."    ·    "..a.card.cd.." с" end
             else
                 R.pack.art.actor(a.card.key,x+24,y+36,.9,1,R.time,false,0)
@@ -302,19 +348,43 @@ function M.draw(R,game)
         end
     end
     if not u.open then
-        if hint then
+        if type(hint)=="table" then
+            local t=hint
+            panel(right-442,50,365,t.master and t.key=="b" and 232 or 193,shale,ochre)
+            text(f,t.name,right-259,59,22,gold,330)
+            local sentence=t.key=="b" and "Два болта, каждый третий залп пробивает броню и задевает до пяти целей." or "Бьёт по скоплению до шести целей. Если цель одна, урон удваивается."
+            wrap(b,sentence,right-259,87,333,17,ivory,3)
+            local first=t.key=="b" and math.floor(t.power*1.65+.5) or t.power
+            text(b,string.format("Урон %d   ·   %.2f с   ·   Перенос %d с",first,t.period,t.delay),right-259,145,17,jade,334)
+            local effect=t.key=="b" and "Третий залп бьёт и самую живучую цель." or "После удара земля обжигает врагов трижды."
+            local prompt=t.master and "Активно" or ("Shift + "..t.key:upper().."    "..R.pack.fieldworks.cost(t.key).." монет")
+            if t.master then
+                local seconds=R.pack.fieldworks.seconds((t.cool or 0)-R.time)
+                prompt="Shift + "..t.key:upper().."   "..(seconds>0 and (seconds.." с") or "Готово")
+                effect=t.key=="b" and "Раз в 29 с бьёт три самые живучие цели сквозь броню." or "Раз в 32 с поджигает до трёх групп у выхода."
+            end
+            text(f,prompt,right-259,169,18,gold,332)
+            wrap(b,effect,right-259,193,329,16,ivory,2)
+            if t.master and t.key=="b" then
+                wrap(b,"Ctrl + B    Те же три стрелы в одну сильную цель в радиусе. Общая перезарядка.",right-259,233,329,16,jade,2)
+            end
+        elseif hint then
             panel(right-343,50,341,113,shale,ochre)
             text(f,hint,right-172,60,21,gold,309)
             wrap(b,mx>right-197 and a.card.desc or a.card.passive,right-172,91,309,18,ivory,3)
+        elseif R.field and R.field.mode and not (u.notice and R.time<u.noticeEnd) then
+            panel(right-370,50,369,36,shale,ochre)
+            text(b,"ЛКМ   поставить       ПКМ   отменить",right-186,58,18,ivory,340)
         elseif u.notice and R.time<u.noticeEnd then
             panel(right-256,51,255,36,shale,ochre)
             text(b,u.notice,right-129,58,18,gold,232)
         end
         local boss=R.boss
         if boss and boss.e then
-            panel(w/2-123,4,246,43,shale,ochre)
-            text(f,boss.name,w/2,7,19,gold,224)
-            g.setColor(220,64,42,255) g.rectangle("fill",w/2-106,32,212*boss.e.health.hp/boss.e.health.hp_max,5)
+            local bx=w<1350 and w/2-68 or w/2
+            panel(bx-123,4,246,43,shale,ochre)
+            text(f,boss.name,bx,7,19,gold,224)
+            g.setColor(220,64,42,255) g.rectangle("fill",bx-106,32,212*boss.e.health.hp/boss.e.health.hp_max,5)
         end
     end
 end
