@@ -123,7 +123,18 @@ check(recruit.health.hp,685)
 local c=battle("hero_connor")
 c.health.hp=390
 advance(8)
-check(c.health.hp,399)
+assert(c.health.hp>400 and c.health.hp<480)
+local rate,active,restored=m.recovery(c)
+assert(rate==5.5 and active and restored==c.health.hp-390)
+for _,name in ipairs({"hero_stage_extra","hero_mod_5","forge","fern","gale","rock","jay"}) do
+    local h,foe=battle(name)
+    if not h.hero then h.expedition_role=name h.reinforcement={} end
+    foe.regen.health=10
+    advance(4)
+    local speed,healing,actual=m.recovery(h)
+    assert(healing and speed>0 and actual>0 and h.health.hp==500+actual)
+    assert(foe.regen.health==0 and not m.recovery(foe))
+end
 local my,mob=battle("hero_myriath")
 local clone=add("soldier_myriath_clone",50)
 clone.soldier.target_id=mob.id

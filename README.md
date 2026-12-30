@@ -1,10 +1,10 @@
-# Kingdom Rush Genesis Comfort 1.1.1
+# Kingdom Rush Genesis Comfort 1.1.2
 
 A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Tested with v3.00.018 at 3440 × 1440. It uses the game's own Lua extension point, UI textures and localized balance data.
 
 ## Expeditions beta
 
-[Download Expeditions 0.2.2 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.2.2.zip) · [Install and play](expeditions/README.md)
+[Download Expeditions 0.2.3 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.2.3.zip) · [Install and play](expeditions/README.md)
 
 An optional campaign overhaul with separate save profiles and a Russian interface. Extract the complete archive to install it. For the standalone Comfort mod, use the root Lua file and the steps below.
 
@@ -34,12 +34,12 @@ Launch normally. The mod fits a borderless window to your display, enables VSync
 
 ## In battle
 
-- Press **1** or **2** to select a hero without moving the camera. Tap the same key again to deselect. Holding a key does not toggle the selection repeatedly.
+- Use **1–9** and **0** for heroes in portrait order. Select a hero without moving the camera. Tap the same key again to deselect. Holding a key does not toggle the selection repeatedly.
 - Click the battlefield with the left button to clear your selection without cancelling the current order. Right-click the ground to move directly to a point. Right-click an enemy to prioritize it with a hero.
 - Press **S** (Russian **Ы**) to cancel movement, queued waypoints and pursuit. A hero prioritizes the nearest eligible enemy already in range. Reinforcements stop as a squad and resume normal combat.
 - To plot a route, give a hero a regular move order, then **Shift + right-click** each additional ground destination. Add up to 12 points. The gold diamond marks the current leg, green diamonds mark the next stops. The route continues when you deselect the hero. An accepted new move or attack order replaces the route.
-- **3** through **9** toggle selection of living reinforcement squads. Their numbers appear beside the summoning ability. Right-click to move the squad. Shift routes apply to heroes only.
-- Use **Q**, **W** and **E** for unlocked powers. **F** starts a wave and **I** opens wave information.
+- Free numbers from **3** through **9** select living reinforcement squads. Heroes have priority, including late arrivals. With five heroes, the first available squad key is **6**. Their numbers appear beside the summoning ability. Right-click to move the squad. Shift routes apply to heroes only.
+- Use **Q**, **W** and **E** for unlocked powers. For expanded power bars, use **Alt + 4–9, 0, minus or equals** for slots 4–12. This works with controls using the game’s standard portrait order and power button callbacks. **F** starts a wave and **I** opens wave information.
 - Hover over an attack, skill or talent in the hero panel for its description and numeric effects. The panel uses the game's own skill frames, portrait, stat widgets and localized text. It shows cooldowns, locked skills and passive effects. Green marks the outer range of the basic attack. For heroes with a minimum firing distance, a gold inner ellipse marks the near limit of ranged attacks. Hover over the sword for melee reach. The red marker identifies a priority target.
 - Power tooltips show base effects and the live cooldown countdown. The FPS readout measures rendered frames in battle.
 

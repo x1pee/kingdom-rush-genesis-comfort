@@ -1,4 +1,4 @@
--- Genesis Comfort 1.1.1 | Windows / Kingdom Rush Genesis 3.00.018
+-- Genesis Comfort 1.1.2 | Windows / Kingdom Rush Genesis 3.00.018
 local mod = {}
 local script_name = "GenesisComfort"
 
@@ -91,6 +91,31 @@ local function ground_order(game, ctx, check)
     return true, false
 end
 
+-- The game orders normal and guest portraits together. A guest may have
+-- portrait ID 101 while its number in the current team is just 3.
+local function hero_portrait(gui, index)
+    local order = gui.ism_heroes_order
+    local id = order and order[index] or index
+    return gui.window:ci("hero_portrait_" .. id)
+end
+
+local function hero_key_reserved(gui, index)
+    if index <= 2 or (gui.ism_heroes_order and gui.ism_heroes_order[index]) then return true end
+    local portrait = hero_portrait(gui, index)
+    return portrait and portrait.hero_entity ~= nil
+end
+
+local power_keys = "1234567890-="
+local function extra_power(gui, key, repeated)
+    if #key ~= 1 or not love.keyboard.isDown("lalt", "ralt") then return false end
+    local index = power_keys:find(key, 1, true)
+    if not index or index <= 3 then return false end
+    local button = gui.window:ci("power_button_" .. index)
+    if not button or button.hidden or not button.on_click then return false end
+    if not repeated then as_mouse(button.on_click, button, 1) end
+    return true
+end
+
 local function summon_groups(game)
     local store = game.store
     local squad_keys = game.comfort_squad_keys
@@ -109,8 +134,13 @@ local function summon_groups(game)
             if e.id < group.unit.id then group.unit = e end
         end
     end
+    if #groups > 0 then
+        for i = 3, 9 do
+            if hero_key_reserved(game.game_gui, i) then used[tostring(i)] = true end
+        end
+    end
     for id, key in pairs(squad_keys) do
-        if current[id] then
+        if current[id] and not used[key] then
             current[id].key, used[key] = key, true
         else
             squad_keys[id] = nil
@@ -474,6 +504,7 @@ local function bind_orders(game)
         function gui:update(...)
             self:comfort_update(...)
             update_orders(game)
+            if self.comfort_refresh_slots then self.comfort_refresh_slots() end
         end
     end
     local window = gui.window
@@ -519,17 +550,30 @@ local function bind_battle(game)
     end
 
     function gui:keypressed(key, is_repeat, ...)
+        if type(key) == "string" and active() and can_select_units(self)
+            and extra_power(self, key, is_repeat) then return true end
         if keypress(self, key, is_repeat, ...) then return true end
         if type(key) ~= "string" or not active() or not can_select_units(self) then return end
         if key == "s" or key == "ы" or key == "Ы" then
             if is_repeat then return self.mode == GUI_MODE_RALLY_HERO or self.mode == GUI_MODE_RALLY_RE end
             return stop_selected(game)
         end
-        if not key:match("^[1-9]$") then return end
+        if not key:match("^[0-9]$") then return end
 
-        if key == "1" or key == "2" then
+        local idx = key == "0" and 10 or tonumber(key)
+        if hero_key_reserved(self, idx) then
             if is_repeat then return true end
-            local idx = tonumber(key)
+            local portrait = hero_portrait(self, idx)
+            local entity = portrait and portrait.hero_entity
+            if entity and self.selected_entity == entity then
+                self.c_deselect()
+                return true
+            end
+            if entity and not (self.ism_heroes_order and self.ism_heroes_order[idx])
+                and not portrait.hidden and portrait.on_click then
+                as_mouse(portrait.on_click, portrait, 1)
+                return true
+            end
             local ctx = { from_keys = true, key = key }
             if self.q_is_hero_selected_idx(ctx, idx) then
                 self.c_deselect()
@@ -799,12 +843,16 @@ local function bind_hud(game)
         text(fps, 62, -36.5, 19, 80)
     end
 
-    for i = 1, 2 do
-        local key = tostring(i)
-        decorate(window:ci("hero_portrait_" .. key), function(view, alpha)
-            if not view.hero_entity then return end
-            if key == "1" then draw_fps(alpha) end
-            keycap(key, 13, 9, gui.selected_entity == view.hero_entity, alpha)
+    local function label_hero(portrait, index)
+        if not portrait then return end
+        portrait.comfort_number = index
+        if portrait.comfort_labeled then return end
+        portrait.comfort_labeled = true
+        decorate(portrait, function(view, alpha)
+            local number = view.comfort_number
+            if not number or not view.hero_entity then return end
+            if number == 1 then draw_fps(alpha) end
+            keycap(tostring(number % 10), 13, 9, gui.selected_entity == view.hero_entity, alpha)
         end)
     end
 
@@ -834,21 +882,27 @@ local function bind_hud(game)
         if not ism.key_mappings[default] then return default:upper() end
     end
 
-    for i = 1, 3 do
-        local button = window:ci("power_button_" .. i)
+    local function label_power(button, i)
+        if not button or button.comfort_labeled then return end
+        button.comfort_labeled = true
         local label = button and button:ci("input_text")
         local mapping, key
         decorate(button, function(view, alpha)
             if i == 1 then draw_groups(alpha) end
-            if mapping ~= ism.key_mappings then
+            if i > 3 then
+                key = "Alt+" .. power_keys:sub(i, i)
+            elseif mapping ~= ism.key_mappings then
                 mapping, key = ism.key_mappings, power_key(i)
             end
             if key and label and not label.hidden then
                 keycap(key, label.pos.x + label.size.x / 2, label.pos.y + label.size.y / 2,
                     gui.mode == view.selected_gui_mode, alpha)
             end
+            if i > 3 and (not label or label.hidden) then
+                keycap(key, view.size.x / 2, view.size.y - 8, gui.mode == view.selected_gui_mode, alpha)
+            end
             local remaining = 0
-            if view.mode == "cooldown" and view.tm and view.tm.start_ts then
+            if view.mode == "cooldown" and view.cooldown_time and view.tm and view.tm.start_ts then
                 remaining = view.cooldown_time - (game.store.ts - view.tm.start_ts)
             end
             local mx, my = view:screen_to_view(love.mouse.getPosition())
@@ -877,6 +931,18 @@ local function bind_hud(game)
             g.setColor(255, 253, 237, alpha)
             text(seconds, x, y, 40, 64)
         end)
+    end
+
+    -- Some rosters and spell bars are populated after game-start.
+    local next_scan = 0
+    local function refresh_slots()
+        for i = 1, 10 do label_hero(hero_portrait(gui, i), i) end
+        for i = 1, #power_keys do label_power(window:ci("power_button_" .. i), i) end
+        next_scan = clock() + 0.4
+    end
+    refresh_slots()
+    function gui.comfort_refresh_slots()
+        if clock() >= next_scan then refresh_slots() end
     end
 end
 

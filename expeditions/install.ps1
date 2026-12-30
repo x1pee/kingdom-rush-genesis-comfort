@@ -46,7 +46,7 @@ function New-ExpeditionEntry([string]$label,[string]$identity,[int]$level,[strin
     $link.WorkingDirectory=$GameDirectory
     $link.Arguments=$arguments
     $link.IconLocation="$exe,0"
-    $link.Description="Genesis Expeditions 0.2.2 | $label"
+    $link.Description="Genesis Expeditions 0.2.3 | $label"
     if($level -gt 0){$link.Description+=" | "+$tiers[$tier-1]}
     $link.Save()
     $readback=$wsh.CreateShortcut($location)

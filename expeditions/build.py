@@ -6,7 +6,7 @@ def change(s,a,b):
     if s.count(a)!=1:raise RuntimeError('Missing integration point: '+a[:40])
     return s.replace(a,b)
 base=read('../GenesisComfort.lua' if (root.parent/'GenesisComfort.lua').is_file() else '../outputs/GenesisComfort.lua')
-assert 'Genesis Comfort 1.1.1' in base
+assert 'Genesis Comfort 1.1.2' in base
 modules=[]
 for name,source in (('levels','levels/module'),('roads','levels/roads'),('land','land'),('heroes','heroes/module'),('arsenal','arsenal/module'),('art','art'),('company','company'),('fieldworks','fieldworks'),('talents','talents'),('ui','ui')):
     path=root/(source+'.lua')

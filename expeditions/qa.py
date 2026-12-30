@@ -36,17 +36,24 @@ close=api(kernel,'CloseHandle',w.BOOL,H)
 wait=api(kernel,'WaitForSingleObject',w.DWORD,H,w.DWORD)
 os.environ['ALSOFT_DRIVERS']='null'
 os.environ['SDL_AUDIODRIVER']='dummy'
+from_settings = '--from-settings' in sys.argv[6:]
+module = 'ComfortBody' if from_settings else 'GenesisComfort'
+probe = 'GenesisComfort' if from_settings else 'TrialProbe'
 qa.mkdir()
 try:
-    shutil.copyfile(candidate,qa/'GenesisComfort.lua')
+    shutil.copyfile(candidate,qa/(module+'.lua'))
     for f in profile.glob('slot_*.lua'):shutil.copyfile(f,qa/f.name)
     s=(profile/'settings.lua').read_text('utf-8-sig')
     s=re.sub(r'(\["volume_(fx|music)"\]\s*=\s*)[^;]+;',r'\g<1>0;',s)
     assert all(('"volume_'+k+'"] = 0;') in s for k in ('music','fx'))
-    (qa/'settings.lua').write_text(s.replace('"GenesisComfort"','"TrialProbe"'),'utf-8')
+    (qa/'settings.lua').write_text(s.replace('"GenesisComfort"', '"'+probe+'"'),'utf-8')
     code=(root/(sys.argv[2]+'.lua')).read_text('utf-8').replace('@OUT@',out.as_posix()).replace('@RUN@',run_id)
     code='if love.audio then love.audio.setVolume(0) end\n'+code
-    (qa/'TrialProbe.lua').write_text(code,'utf-8')
+    if from_settings:
+        # Keep the installed entry name. The game may read settings before
+        # switching to the disposable identity.
+        code=code.replace('require("GenesisComfort")','require("ComfortBody")')
+    (qa/(probe+'.lua')).write_text(code,'utf-8')
     options=['-level',sys.argv[3]] if sys.argv[3]!='menu' else []
     if len(sys.argv)>5:
         diff=int(sys.argv[5])
@@ -56,7 +63,8 @@ try:
     if 'frontier' in run_id:
         (qa/'Expeditions.txt').write_text('frontier','ascii')
         shutil.copytree(root/'assets',qa/'assets')
-    cmd=c.create_unicode_buffer(subprocess.list2cmdline([str(game),'-identity',name,'-custom_script','TrialProbe',*options]))
+    entry=[] if from_settings else ['-custom_script',probe]
+    cmd=c.create_unicode_buffer(subprocess.list2cmdline([str(game),'-identity',name,*entry,*options]))
     if not create(str(game),cmd,None,None,False,0x08004000,None,str(game.parent),c.byref(start),c.byref(info)):
         raise c.WinError(c.get_last_error())
     close(info.thread)

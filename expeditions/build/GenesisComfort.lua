@@ -1,4 +1,4 @@
--- Genesis Comfort 1.1.1 | Windows / Kingdom Rush Genesis 3.00.018
+-- Genesis Comfort 1.1.2 | Windows / Kingdom Rush Genesis 3.00.018
 local mod = {}
 local script_name = "GenesisComfort"
 
@@ -91,6 +91,31 @@ local function ground_order(game, ctx, check)
     return true, false
 end
 
+-- The game orders normal and guest portraits together. A guest may have
+-- portrait ID 101 while its number in the current team is just 3.
+local function hero_portrait(gui, index)
+    local order = gui.ism_heroes_order
+    local id = order and order[index] or index
+    return gui.window:ci("hero_portrait_" .. id)
+end
+
+local function hero_key_reserved(gui, index)
+    if index <= 2 or (gui.ism_heroes_order and gui.ism_heroes_order[index]) then return true end
+    local portrait = hero_portrait(gui, index)
+    return portrait and portrait.hero_entity ~= nil
+end
+
+local power_keys = "1234567890-="
+local function extra_power(gui, key, repeated)
+    if #key ~= 1 or not love.keyboard.isDown("lalt", "ralt") then return false end
+    local index = power_keys:find(key, 1, true)
+    if not index or index <= 3 then return false end
+    local button = gui.window:ci("power_button_" .. index)
+    if not button or button.hidden or not button.on_click then return false end
+    if not repeated then as_mouse(button.on_click, button, 1) end
+    return true
+end
+
 local function summon_groups(game)
     local store = game.store
     local squad_keys = game.comfort_squad_keys
@@ -109,8 +134,13 @@ local function summon_groups(game)
             if e.id < group.unit.id then group.unit = e end
         end
     end
+    if #groups > 0 then
+        for i = 3, 9 do
+            if hero_key_reserved(game.game_gui, i) then used[tostring(i)] = true end
+        end
+    end
     for id, key in pairs(squad_keys) do
-        if current[id] then
+        if current[id] and not used[key] then
             current[id].key, used[key] = key, true
         else
             squad_keys[id] = nil
@@ -474,6 +504,7 @@ local function bind_orders(game)
         function gui:update(...)
             self:comfort_update(...)
             update_orders(game)
+            if self.comfort_refresh_slots then self.comfort_refresh_slots() end
         end
     end
     local window = gui.window
@@ -519,17 +550,30 @@ local function bind_battle(game)
     end
 
     function gui:keypressed(key, is_repeat, ...)
+        if type(key) == "string" and active() and can_select_units(self)
+            and extra_power(self, key, is_repeat) then return true end
         if keypress(self, key, is_repeat, ...) then return true end
         if type(key) ~= "string" or not active() or not can_select_units(self) then return end
         if key == "s" or key == "ы" or key == "Ы" then
             if is_repeat then return self.mode == GUI_MODE_RALLY_HERO or self.mode == GUI_MODE_RALLY_RE end
             return stop_selected(game)
         end
-        if not key:match("^[1-9]$") then return end
+        if not key:match("^[0-9]$") then return end
 
-        if key == "1" or key == "2" then
+        local idx = key == "0" and 10 or tonumber(key)
+        if hero_key_reserved(self, idx) then
             if is_repeat then return true end
-            local idx = tonumber(key)
+            local portrait = hero_portrait(self, idx)
+            local entity = portrait and portrait.hero_entity
+            if entity and self.selected_entity == entity then
+                self.c_deselect()
+                return true
+            end
+            if entity and not (self.ism_heroes_order and self.ism_heroes_order[idx])
+                and not portrait.hidden and portrait.on_click then
+                as_mouse(portrait.on_click, portrait, 1)
+                return true
+            end
             local ctx = { from_keys = true, key = key }
             if self.q_is_hero_selected_idx(ctx, idx) then
                 self.c_deselect()
@@ -799,12 +843,16 @@ local function bind_hud(game)
         text(fps, 62, -36.5, 19, 80)
     end
 
-    for i = 1, 2 do
-        local key = tostring(i)
-        decorate(window:ci("hero_portrait_" .. key), function(view, alpha)
-            if not view.hero_entity then return end
-            if key == "1" then draw_fps(alpha) end
-            keycap(key, 13, 9, gui.selected_entity == view.hero_entity, alpha)
+    local function label_hero(portrait, index)
+        if not portrait then return end
+        portrait.comfort_number = index
+        if portrait.comfort_labeled then return end
+        portrait.comfort_labeled = true
+        decorate(portrait, function(view, alpha)
+            local number = view.comfort_number
+            if not number or not view.hero_entity then return end
+            if number == 1 then draw_fps(alpha) end
+            keycap(tostring(number % 10), 13, 9, gui.selected_entity == view.hero_entity, alpha)
         end)
     end
 
@@ -834,21 +882,27 @@ local function bind_hud(game)
         if not ism.key_mappings[default] then return default:upper() end
     end
 
-    for i = 1, 3 do
-        local button = window:ci("power_button_" .. i)
+    local function label_power(button, i)
+        if not button or button.comfort_labeled then return end
+        button.comfort_labeled = true
         local label = button and button:ci("input_text")
         local mapping, key
         decorate(button, function(view, alpha)
             if i == 1 then draw_groups(alpha) end
-            if mapping ~= ism.key_mappings then
+            if i > 3 then
+                key = "Alt+" .. power_keys:sub(i, i)
+            elseif mapping ~= ism.key_mappings then
                 mapping, key = ism.key_mappings, power_key(i)
             end
             if key and label and not label.hidden then
                 keycap(key, label.pos.x + label.size.x / 2, label.pos.y + label.size.y / 2,
                     gui.mode == view.selected_gui_mode, alpha)
             end
+            if i > 3 and (not label or label.hidden) then
+                keycap(key, view.size.x / 2, view.size.y - 8, gui.mode == view.selected_gui_mode, alpha)
+            end
             local remaining = 0
-            if view.mode == "cooldown" and view.tm and view.tm.start_ts then
+            if view.mode == "cooldown" and view.cooldown_time and view.tm and view.tm.start_ts then
                 remaining = view.cooldown_time - (game.store.ts - view.tm.start_ts)
             end
             local mx, my = view:screen_to_view(love.mouse.getPosition())
@@ -877,6 +931,18 @@ local function bind_hud(game)
             g.setColor(255, 253, 237, alpha)
             text(seconds, x, y, 40, 64)
         end)
+    end
+
+    -- Some rosters and spell bars are populated after game-start.
+    local next_scan = 0
+    local function refresh_slots()
+        for i = 1, 10 do label_hero(hero_portrait(gui, i), i) end
+        for i = 1, #power_keys do label_power(window:ci("power_button_" .. i), i) end
+        next_scan = clock() + 0.4
+    end
+    refresh_slots()
+    function gui.comfort_refresh_slots()
+        if clock() >= next_scan then refresh_slots() end
     end
 end
 
@@ -1454,7 +1520,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.2.2"}
+local R={pack={},failed={},version="0.2.3"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil
@@ -2823,6 +2889,14 @@ function M.install(R)
 end
 
 local session
+
+-- UI and battle checks read the rate actually used by the last simulation tick.
+function M.recovery(e)
+    local s = session and session.states[e]
+    if not s or not M.is_ally(e) then return end
+    return s.per_second, s.active and e.health.hp < e.health.hp_max, s.restored or 0
+end
+
 function M.start(R, game)
     session = {store=game.store, elapsed=0, now=0, states=setmetatable({}, {__mode="k"})}
 end
@@ -2862,20 +2936,18 @@ function M.tick(R, game, dt)
     for i=1,#allies do
         local e=allies[i]
         local h,s=e.health,states[e]
-        if s.active and h.hp<h.hp_max then
-            local factor=R.healing_factor and R.healing_factor(e) or 1
-            if type(factor)~="number" or factor~=factor then factor=1 end
-            local rate=min(2.5,(s.rate+s.support)*max(0,min(3,factor)))
-            local ceiling=h.hp_max
-            if e.template_name=="hero_connor" and h.hp<.4*h.hp_max then
-                ceiling=math.ceil(.4*h.hp_max)-1
-            end
-            s.bank=s.bank+h.hp_max*rate*elapsed/100
-            local gain=floor(s.bank+1e-8)
-            if gain>0 then
-                s.bank=max(0,s.bank-gain)
-                h.hp=h.hp+max(0,min(gain,ceiling-h.hp))
-                s.hp=h.hp
+        local factor = R.healing_factor and R.healing_factor(e) or 1
+        if type(factor) ~= "number" or factor ~= factor then factor = 1 end
+        local rate = min(2.5, (s.rate + s.support) * max(0, min(3, factor)))
+        s.per_second = h.hp_max * rate / 100
+        if s.active and h.hp < h.hp_max then
+            s.bank = s.bank + s.per_second * elapsed
+            local gain = min(floor(s.bank + 1e-8), h.hp_max - h.hp)
+            if gain > 0 then
+                s.bank = max(0, s.bank - gain)
+                h.hp = h.hp + gain
+                s.hp = h.hp
+                s.restored = (s.restored or 0) + gain
             end
         end
     end
@@ -4887,7 +4959,12 @@ end
 local function choose(R,game,i)
     local u=R.ui
     if not R.pet then
-        if R.pack.company.hire(R,game,i) then u.open=false end
+        if R.pack.company.hire(R,game,i) then
+            u.open=false
+            u.page=1
+            u.notice="C    Выбрать первый перк"
+            u.noticeEnd=R.time+6
+        end
     else
         local c=u.cards[(u.page-1)*4+i]
         if i<=4 and c and u.points>0 and c.take() then
@@ -4908,16 +4985,30 @@ function M.tick(R,game)
         u.points=u.points+earned-u.awarded u.awarded=earned
         u.notice="Новый приказ    +1" u.noticeEnd=R.time+3
     end
-    if not ready(R,game) then u.open=false end
+    if not ready(R,game) then
+        u.open=false
+    elseif not u.introduced and not R.pet and not u.open and game.game_gui.mode=="IDLE" then
+        u.introduced=true
+        u.notice="C    Выбрать капитана"
+        u.noticeEnd=R.time+6
+    end
 end
 local translate={["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
 function M.key(R,game,k,rep)
-    if not ready(R,game) or type(k)~="string" then return end
+    if type(k)~="string" then return end
     k=translate[k] or k
+    local gui=game.game_gui
+    if not rep and not game.store.paused and not gui.gui_hud_hidden and
+       gui.mode and gui.mode:match("^POWER_") and
+       (k=="c" or (k=="t" and R.pet) or (R.field and (k=="b" or k=="v"))) then
+        gui.c_deselect()
+    end
+    if not ready(R,game) then return end
     local u,a=R.ui,R.pet
     local field=R.field
-    if field and not u.open and (k=="b" or k=="v") and game.game_gui.mode=="IDLE" then
+    if field and not u.open and (k=="b" or k=="v") then
         if not rep then
+            if gui.mode~="IDLE" then gui.c_deselect() end
             if k=="b" and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")) then
                 local _,msg=R.pack.fieldworks.special(R,k,true)
                 u.notice=msg u.noticeEnd=R.time+1.8
@@ -4940,6 +5031,7 @@ function M.key(R,game,k,rep)
         return true
     end
     if u.open then
+        if love.keyboard.isDown("lalt","ralt") then return true end
         if not rep then
             if k:match("^[1-5]$") then choose(R,game,tonumber(k))
             elseif a and (k=="left" or k=="right" or k=="tab") then
@@ -4966,7 +5058,7 @@ function M.key(R,game,k,rep)
             if not rep then R.pack.company.stop(R) end
             return true
         elseif k=="escape" and a.selected then a.selected=false return true
-        elseif k:match("^[1-9qwe]$") then a.selected=false end
+        elseif k:match("^[0-9qwe]$") then a.selected=false end
     end
 end
 local function boxes(a,u,w,h,field)
@@ -5099,6 +5191,24 @@ local function option(R,box,c,i,hover)
         text(f,u.points>0 and label or "Нет приказов",mid,y+301,21,u.points>0 and gold or silver,w-30)
     end
 end
+local function draw_recovery(R,game,z,w,h)
+    local pet = R.pet
+    local unit = pet and pet.selected and pet.e or game.game_gui.selected_entity
+    if not unit or not unit.pos then return end
+    local rate, healing = R.heroes.recovery(unit)
+    if not rate or rate <= 0 then return end
+    local x,y = game.game_gui:g2s(unit.pos)
+    x = max(66,min(w-66,x/z))
+    y = y/z + 23
+    if y > h-104 then y = y-110 end
+    local value = string.format("+%.1f ОЗ/с", rate):gsub("%.", ",")
+    local label = healing and value or ("В бою  "..value)
+    local width = healing and 88 or 126
+    g.setColor(26,19,28,205)
+    g.rectangle("fill",x-width/2,y,width,22,5)
+    text(R.ui.body,label,x,y+2,17,healing and jade or silver,width-7)
+end
+
 function M.draw(R,game)
     if not ready(R,game) then return end
     local u,a=R.ui,R.pet
@@ -5107,6 +5217,7 @@ function M.draw(R,game)
     mx,my=mx/z,my/z
     local f,b=u.font,u.body
     g.scale(z,z)
+    if not u.open and not (R.field and R.field.mode) then draw_recovery(R,game,z,w,h) end
     local right=w-103
     local hint
     if u.open then
@@ -5149,7 +5260,7 @@ function M.draw(R,game)
                 end
                 if hover then hint=t end
             elseif act=="c" then
-                text(f,a and "C   Приказы  "..u.points or "C   Капитан",x+bw/2,y+9,21,on and gold or ivory,bw-19)
+                text(f,a and "C   Перки  "..u.points or "C   Капитан",x+bw/2,y+9,21,on and gold or ivory,bw-19)
             elseif act=="r" then
                 local wait=a.e and a.ready or a.respawn
                 text(f,wait>R.time and R.pack.fieldworks.seconds(wait-R.time).."с" or "R",x+bw/2,y+8,22,wait>R.time and silver or jade,bw-12)

@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.2.2
+# Genesis Expeditions 0.2.3
 
 A separate, optional campaign overhaul for the Windows version of Kingdom Rush Genesis **3.00.018**. The in-game additions are in Russian. This beta includes a full campaign balance pass, two new maps and seven alternative missions. No story or encounter details below.
 
 ## Install on Windows
 
-1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.2.2.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
+1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.2.3.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
 2. Launch your own copy of the game at least once, create a save slot, then close the game. Keep a backup of your saves.
 3. In PowerShell, run the following command from this directory. Substitute the folder containing the game executable.
 
@@ -18,9 +18,13 @@ Use **Выбор сложности** for a specific difficulty on any of the ni
 
 The installer copies the mod and creates three separate LÖVE profiles on first use, seeded with local slot files and video settings. Later installs leave progress in those profiles intact. The original game directory, settings, save slots and standalone Comfort installation stay unchanged. These shortcuts require the game executable at the location used during setup. If you move the game, run the installer again.
 
+### Use the normal game shortcut
+
+To play with the progress in your regular profile, close the game and back up that profile. Follow the [Comfort setup](../README.md#installation) using **expeditions/build/GenesisComfort.lua** in place of the root module. The regular shortcut then uses Expeditions in that profile. Separate map shortcuts still use their own saves.
+
 ## Controls
 
-**C** opens the command panel. Choose with the mouse or the number keys. The arrow keys turn pages. **T** selects your additional unit, **R** uses its skill. Right-click a valid road to move. Hold Shift to queue more destinations. **S** cancels movement and a left click on the map clears selection. The game keeps running while the panel is open. The earlier [Comfort controls](../README.md#in-battle) remain available.
+**C** opens the command panel. Choose with the mouse or the number keys. The arrow keys turn pages. **T** selects your additional unit, **R** uses its skill. Right-click a valid road to move. Hold Shift to queue more destinations. **S** cancels movement and a left click on the map clears selection. The game keeps running while the panel is open. The first perk is available immediately after selecting the captain. More points arrive every two waves. A selected ally shows its combat recovery rate in green while healing and gray when inactive. The earlier [Comfort controls](../README.md#in-battle) remain available.
 
 **B** and **V** each place a different field tower. Pick a clear spot near a build site. Left-click to confirm or right-click to cancel. Repositioning takes 12 or 14 seconds to recharge. Hold **Shift** with the corresponding key to buy its upgrade for 340 or 380 gold. Use the same combination again to trigger its special attack. **Ctrl+B** concentrates the upgraded shot on one nearby target. Both B attacks use the same charge. Hover over the buttons for details.
 
@@ -48,4 +52,11 @@ python -B -X utf8 arsenal/test_contracts.py "<game directory>"
 The optional Windows harness in `qa.py` uses a temporary identity, a private desktop and muted audio. Set `GENESIS_DIR` to the game directory. The input probes use 3440 × 1440, the stock keyboard layout and the Comfort profile settings. For a basic control check run `python -B -X utf8 qa.py fieldRelease tests/field 3 135000 3` with the matching starting economy. Logs and screenshots are local. Never publish saved games or profile configuration.
 
 This independent mod requires a copy of the game. No game executable, original game archive, ripped artwork or audio is included. The two new background paintings were generated with OpenAI image tools. Roads, character animation and combat effects are drawn at runtime.
-Version 0.2.2 uses Comfort 1.1.1 video behavior. The previous technical report covers Expeditions 0.2.1.
+Version 0.2.3 uses Comfort 1.1.2 video behavior. The previous technical report covers Expeditions 0.2.1.
+
+
+### Control and recovery checks in 0.2.3
+
+The muted Windows test uses the game's own third hero and summoned squad. It checks retargeting from powers, the captain selection, active skill, perk purchase and actual healing after controlled damage on a disposable slot. It also checks dispatch with stand-in controls for five portraits and twelve powers. Third-party mods with a different interface or a separate script loader require individual testing.
+
+Run `python -B -X utf8 qa.py guest tests/guest 5 90000 3` with a local profile that has unlocked the three powers. The previous 132 battle outcomes apply to 0.2.1.

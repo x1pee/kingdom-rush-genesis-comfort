@@ -71,7 +71,12 @@ end
 local function choose(R,game,i)
     local u=R.ui
     if not R.pet then
-        if R.pack.company.hire(R,game,i) then u.open=false end
+        if R.pack.company.hire(R,game,i) then
+            u.open=false
+            u.page=1
+            u.notice="C    Выбрать первый перк"
+            u.noticeEnd=R.time+6
+        end
     else
         local c=u.cards[(u.page-1)*4+i]
         if i<=4 and c and u.points>0 and c.take() then
@@ -92,16 +97,30 @@ function M.tick(R,game)
         u.points=u.points+earned-u.awarded u.awarded=earned
         u.notice="Новый приказ    +1" u.noticeEnd=R.time+3
     end
-    if not ready(R,game) then u.open=false end
+    if not ready(R,game) then
+        u.open=false
+    elseif not u.introduced and not R.pet and not u.open and game.game_gui.mode=="IDLE" then
+        u.introduced=true
+        u.notice="C    Выбрать капитана"
+        u.noticeEnd=R.time+6
+    end
 end
 local translate={["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
 function M.key(R,game,k,rep)
-    if not ready(R,game) or type(k)~="string" then return end
+    if type(k)~="string" then return end
     k=translate[k] or k
+    local gui=game.game_gui
+    if not rep and not game.store.paused and not gui.gui_hud_hidden and
+       gui.mode and gui.mode:match("^POWER_") and
+       (k=="c" or (k=="t" and R.pet) or (R.field and (k=="b" or k=="v"))) then
+        gui.c_deselect()
+    end
+    if not ready(R,game) then return end
     local u,a=R.ui,R.pet
     local field=R.field
-    if field and not u.open and (k=="b" or k=="v") and game.game_gui.mode=="IDLE" then
+    if field and not u.open and (k=="b" or k=="v") then
         if not rep then
+            if gui.mode~="IDLE" then gui.c_deselect() end
             if k=="b" and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")) then
                 local _,msg=R.pack.fieldworks.special(R,k,true)
                 u.notice=msg u.noticeEnd=R.time+1.8
@@ -124,6 +143,7 @@ function M.key(R,game,k,rep)
         return true
     end
     if u.open then
+        if love.keyboard.isDown("lalt","ralt") then return true end
         if not rep then
             if k:match("^[1-5]$") then choose(R,game,tonumber(k))
             elseif a and (k=="left" or k=="right" or k=="tab") then
@@ -150,7 +170,7 @@ function M.key(R,game,k,rep)
             if not rep then R.pack.company.stop(R) end
             return true
         elseif k=="escape" and a.selected then a.selected=false return true
-        elseif k:match("^[1-9qwe]$") then a.selected=false end
+        elseif k:match("^[0-9qwe]$") then a.selected=false end
     end
 end
 local function boxes(a,u,w,h,field)
@@ -283,6 +303,24 @@ local function option(R,box,c,i,hover)
         text(f,u.points>0 and label or "Нет приказов",mid,y+301,21,u.points>0 and gold or silver,w-30)
     end
 end
+local function draw_recovery(R,game,z,w,h)
+    local pet = R.pet
+    local unit = pet and pet.selected and pet.e or game.game_gui.selected_entity
+    if not unit or not unit.pos then return end
+    local rate, healing = R.heroes.recovery(unit)
+    if not rate or rate <= 0 then return end
+    local x,y = game.game_gui:g2s(unit.pos)
+    x = max(66,min(w-66,x/z))
+    y = y/z + 23
+    if y > h-104 then y = y-110 end
+    local value = string.format("+%.1f ОЗ/с", rate):gsub("%.", ",")
+    local label = healing and value or ("В бою  "..value)
+    local width = healing and 88 or 126
+    g.setColor(26,19,28,205)
+    g.rectangle("fill",x-width/2,y,width,22,5)
+    text(R.ui.body,label,x,y+2,17,healing and jade or silver,width-7)
+end
+
 function M.draw(R,game)
     if not ready(R,game) then return end
     local u,a=R.ui,R.pet
@@ -291,6 +329,7 @@ function M.draw(R,game)
     mx,my=mx/z,my/z
     local f,b=u.font,u.body
     g.scale(z,z)
+    if not u.open and not (R.field and R.field.mode) then draw_recovery(R,game,z,w,h) end
     local right=w-103
     local hint
     if u.open then
@@ -333,7 +372,7 @@ function M.draw(R,game)
                 end
                 if hover then hint=t end
             elseif act=="c" then
-                text(f,a and "C   Приказы  "..u.points or "C   Капитан",x+bw/2,y+9,21,on and gold or ivory,bw-19)
+                text(f,a and "C   Перки  "..u.points or "C   Капитан",x+bw/2,y+9,21,on and gold or ivory,bw-19)
             elseif act=="r" then
                 local wait=a.e and a.ready or a.respawn
                 text(f,wait>R.time and R.pack.fieldworks.seconds(wait-R.time).."с" or "R",x+bw/2,y+8,22,wait>R.time and silver or jade,bw-12)

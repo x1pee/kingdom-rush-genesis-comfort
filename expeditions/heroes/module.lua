@@ -179,6 +179,14 @@ function M.install(R)
 end
 
 local session
+
+-- UI and battle checks read the rate actually used by the last simulation tick.
+function M.recovery(e)
+    local s = session and session.states[e]
+    if not s or not M.is_ally(e) then return end
+    return s.per_second, s.active and e.health.hp < e.health.hp_max, s.restored or 0
+end
+
 function M.start(R, game)
     session = {store=game.store, elapsed=0, now=0, states=setmetatable({}, {__mode="k"})}
 end
@@ -218,20 +226,18 @@ function M.tick(R, game, dt)
     for i=1,#allies do
         local e=allies[i]
         local h,s=e.health,states[e]
-        if s.active and h.hp<h.hp_max then
-            local factor=R.healing_factor and R.healing_factor(e) or 1
-            if type(factor)~="number" or factor~=factor then factor=1 end
-            local rate=min(2.5,(s.rate+s.support)*max(0,min(3,factor)))
-            local ceiling=h.hp_max
-            if e.template_name=="hero_connor" and h.hp<.4*h.hp_max then
-                ceiling=math.ceil(.4*h.hp_max)-1
-            end
-            s.bank=s.bank+h.hp_max*rate*elapsed/100
-            local gain=floor(s.bank+1e-8)
-            if gain>0 then
-                s.bank=max(0,s.bank-gain)
-                h.hp=h.hp+max(0,min(gain,ceiling-h.hp))
-                s.hp=h.hp
+        local factor = R.healing_factor and R.healing_factor(e) or 1
+        if type(factor) ~= "number" or factor ~= factor then factor = 1 end
+        local rate = min(2.5, (s.rate + s.support) * max(0, min(3, factor)))
+        s.per_second = h.hp_max * rate / 100
+        if s.active and h.hp < h.hp_max then
+            s.bank = s.bank + s.per_second * elapsed
+            local gain = min(floor(s.bank + 1e-8), h.hp_max - h.hp)
+            if gain > 0 then
+                s.bank = max(0, s.bank - gain)
+                h.hp = h.hp + gain
+                s.hp = h.hp
+                s.restored = (s.restored or 0) + gain
             end
         end
     end
