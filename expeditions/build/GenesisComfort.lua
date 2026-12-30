@@ -1520,7 +1520,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.4.0"}
+local R={pack={},failed={},version="0.5.0"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil
@@ -3214,7 +3214,7 @@ end
 local function at(s,g,p,delay,action)
     g.pending={center=copyPos(p),due=s.now+delay,action=action}
 end
-M.tools={nearby=nearby,injured=injured,heal=heal,ray=ray,ring=ring,distance=distance,
+M.tools={valid=valid,allowed=allowed,nearby=nearby,injured=injured,heal=heal,ray=ray,ring=ring,distance=distance,
     flying=flying,blocked=blocked,weakest=weakest,stronger=stronger}
 local weapons={}
 function weapons.lance(s,g,rank)
@@ -5083,11 +5083,12 @@ function M.tick(R,game)
         u.noticeEnd=R.time+6
     end
 end
-local translate={["т"]="n",["Т"]="n",["п"]="g",["П"]="g",["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
+local translate={["в"]="d",["В"]="d",["т"]="n",["Т"]="n",["п"]="g",["П"]="g",["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
 function M.key(R,game,k,rep)
     if type(k)~="string" then return end
     k=translate[k] or k
     local gui=game.game_gui
+    if R.pack.grimoire.key(R,game,k,rep) then return true end
     if R.field and R.field[k] and (k=="b" or k=="v" or k=="n") and not R.field.enabled[k] then return end
     if k=="g" and gui.mode=="TOWER_MENU" and not game.store.paused and not gui.gui_hud_hidden then
         return R.pack.workshop.key(R,game,k,rep)
@@ -5204,6 +5205,7 @@ function M.press(R,game,x,y,b)
             return true
         end
     end
+    if R.pack.grimoire.press(R,game,x,y,b) then return true end
     if u.open then u.open=false return true end
     if R.field and R.field.mode then
         if b==2 then R.field.mode=nil return true end
@@ -5323,6 +5325,7 @@ function M.draw(R,game)
     local f,b=u.font,u.body
     g.scale(z,z)
     if R.shop.open then return R.pack.workshop.draw(R,game,z,w,h,mx,my) end
+    R.pack.grimoire.hud(R,z,w,h,mx,my)
     if not u.open and not (R.field and R.field.mode) then draw_recovery(R,game,z,w,h) end
     local right=w-103
     local hint
@@ -6322,14 +6325,16 @@ local function draw(R,v)
 end
 function M.install(R)
     local director=require("director")
-    local room,v,locked
+    local room,v,locked,power
     local function visible()
         local screen=director.active_item
         if R.failed.towerRoom or not screen or screen~=package.loaded.screen_map or not screen.window then room=nil v=nil return end
         if not room or room.parent~=screen.window then room=screen.window:ci("tower_room_view") end
-        if not room or room.hidden then v=nil return end
-        if not v or v.slot~=R.pack.career.slot() then
-            v={slot=R.pack.career.slot(),deck=M.load(R),boxes={},font=require("klove.font_db"):f("hud",40),
+        if not power or power.parent~=screen.window then power=screen.window:ci("power_room_view") end
+        local magic=power and not power.hidden
+        if not magic and (not room or room.hidden) then v=nil return end
+        if not v or v.magic~=magic or v.slot~=R.pack.career.slot() then
+            v={slot=R.pack.career.slot(),magic=magic,deck=magic and R.pack.spells.load(R) or M.load(R),boxes={},font=require("klove.font_db"):f("hud",40),
                 body=g.newFont("_assets/kr6-desktop/fonts/DroidSansBold.ttf",30)}
         end
         return v
@@ -6341,7 +6346,7 @@ function M.install(R)
             local current=visible()
             if current then
                 g.push("all") locked=true g.origin() g.setScissor() g.setShader()
-                draw(R,current)
+                if current.magic then R.pack.grimoire.room(R,current) else draw(R,current) end
             end
         end
         if director.active_item==package.loaded.screen_map and director.active_item then
@@ -6359,6 +6364,7 @@ function M.install(R)
                 if R.pack.ui.skin.inside(box[1],box[2],box[3],box[4],x,y) then
                     local act=box[5]
                     if b==2 or act=="back" then state.k=nil
+                    elseif b==1 and state.magic then R.pack.grimoire.action(R,state,act)
                     elseif b==1 and act=="equip" then toggle(R,state)
                     elseif b==1 and info[act] then state.k=act end
                     captured[b]=true return
@@ -6375,7 +6381,16 @@ function M.install(R)
     function love.keypressed(k,sc,rep,...)
         if visible() then
             local a=sc or k
-            if info[a] or v.k and (k=="escape" or k=="return" or k=="left" or k=="right") then
+            if v.magic then
+                if v.k and (k=="escape" or k=="left" or k=="right" or k=="return") then
+                    if not rep then
+                        if k=="escape" then v.k=nil
+                        elseif k=="return" then R.pack.grimoire.action(R,v,"equip")
+                        else R.pack.grimoire.action(R,v,1+(v.k-1+(k=="left" and -1 or 1))%4) end
+                    end
+                    captured[k]=true return
+                end
+            elseif info[a] or v.k and (k=="escape" or k=="return" or k=="left" or k=="right") then
                 if not rep then
                     if info[a] then v.k=a
                     elseif k=="escape" then v.k=nil
@@ -6466,7 +6481,600 @@ return M
 
 end)()
 
-local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","career","workshop","roster","ui"}
+R.pack.spells=(function()
+-- One auxiliary spell. Progress belongs to the current identity and slot.
+local M={}
+local min,max,floor=math.min,math.max,math.floor
+local E=require("entity_db")
+local vec=require("klua.vector").v
+local g=love.graphics
+M.book={
+    {name="Грозовой узел",style="gale",r=103,cd=24,
+     body="Молния бьёт до четырёх врагов цепью. Каждый разряд наносит 36 магического урона.",
+     {{"Громоотвод","Ещё три разряда по 18 в круге с интервалом 1 с."},
+      {"Батарея","Каждый повторный удар лечит раненого рядом на 18 ОЗ."}},
+     {{"Зазубрина","Через секунду первая цель получает 60 чистого урона."},
+      {"Наследник","Если жертва пала, заряд бьёт двух соседей по 60."}}},
+    {name="Песочные часы",style="jay",r=111,cd=31,
+     body="До шести врагов теряют 24 ОЗ. Через 3 с метка возвращает им ещё половину потерь, до 90 урона.",
+     {{"Обратный ход","Через 3 с союзники возвращают потерянные с момента каста ОЗ."},
+      {"Второй шанс","Ещё через 3 с повторяет лечение от той же отметки."}},
+     {{"Осыпь","На месте каждой павшей цели осколки бьют до трёх врагов по 25."},
+      {"Последний миг","Уцелевшие получают вторую метку на 3 с и ещё один удар на 24."}}},
+    {name="Цветущий круг",style="fern",r=104,cd=29,
+     body="Четыре импульса за 6 с. Каждый лечит до пяти союзников на 22 ОЗ и бьёт до трёх врагов на 12.",
+     {{"Вьюнок","Круг следует за ближайшим к центру союзником."},
+      {"Эстафета","Каждый импульс переносит круг к самому раненому бойцу в радиусе 175."}},
+     {{"Терновник","За каждого вылеченного бойца в одного врага летит шип на 15."},
+      {"Пышный цвет","Если лечить некого, круг выпускает три шипа."}}},
+    {name="Клятва стражи",style="rock",r=97,cd=37,
+     body="У наземной цели на 18 с появляются два стража. У каждого 150 ОЗ. Удар наносит 6–10 урона.",
+     {{"Братство","Вдвоём стражи каждые 2 с лечат друг друга на 16 ОЗ."},
+      {"Последний щит","При гибели напарника второй выздоравливает, откат сокращается на 8 с."}},
+     {{"Копьемёт","Каждый страж раз в 2 с бросает копьё на 16 физического урона."},
+      {"Навылет","Копьё пробивает цель и ранит ещё до двух врагов за ней."}}}
+}
+local function filename(slot,seq) return "Spellbook-"..slot.."-"..(seq%2)..".txt" end
+local function read(raw,slot)
+    if not raw or #raw>128 then return end
+    local n,k,body=raw:match("^S1 (%d+) ([0-4]) (%d+)$")
+    if not n or #n>10 or #body~=12 then return end
+    local data={slot=slot,seq=tonumber(n),pick=tonumber(k)}
+    for x,b,t in body:gmatch("(%d)(%d)(%d)") do
+        x,b,t=tonumber(x),tonumber(b),tonumber(t)
+        if x>5 or b>2 or t>2 or (b==0)~=(t==0) or (t==1 and x<2) or (t==2 and x<5) then return end
+        data[#data+1]={xp=x,path=b,tier=t}
+    end
+    return data
+end
+function M.load(R)
+    local idx=R.pack.career.slot()
+    local data=read("S1 0 0 000000000000",idx)
+    if idx then
+        for seq=0,1 do
+            local file=filename(idx,seq)
+            local p=love.filesystem.isFile(file) and read(love.filesystem.read(file),idx)
+            if p and p.seq>data.seq then data=p end
+        end
+    end
+    return data
+end
+function M.save(p)
+    if not p.slot then return false end
+    local n=p.seq+1
+    local bytes="S1 "..n.." "..p.pick.." "
+    for _,a in ipairs(p) do bytes=bytes..a.xp..a.path..a.tier end
+    local file=filename(p.slot,n)
+    if not read(bytes,p.slot) or not love.filesystem.write(file,bytes) or love.filesystem.read(file)~=bytes then return false end
+    p.seq=n
+    return true
+end
+function M.start(R)
+    local p=M.load(R)
+    R.magic={data=p,id=p.pick,card=M.book[p.pick],ready=0,aim=false,casts=0}
+end
+local function point(p) return vec(p.x,p.y) end
+local function d2(p,q) return (p.x-q.x)^2+((p.y-q.y)/.78)^2 end
+local function living(R,e)
+    return e and e.pos and e.health and not e.health.dead and e.health.hp>0 and
+        not e.pending_removal and R.battle.entities[e.id]==e
+end
+local function target(R,e)
+    local a=R.pack.arsenal.tools
+    return e and e.enemy and living(R,e) and a.valid(e) and a.allowed(e,false)
+end
+local function nearby(R,p,r,team,weak)
+    local list={}
+    for _,e in pairs(R.battle.entities) do
+        if e.pos and e.health and d2(p,e.pos)<=r*r and
+            ((team and living(R,e) and R.heroes.is_ally(e)) or (not team and target(R,e))) then
+            list[#list+1]=e
+        end
+    end
+    table.sort(list,function(a,b)
+        if weak then
+            local x,y=a.health.hp/a.health.hp_max,b.health.hp/b.health.hp_max
+            if x~=y then return x<y end
+        end
+        local x,y=d2(p,a.pos),d2(p,b.pos)
+        return x<y or x==y and a.id<b.id
+    end)
+    return list
+end
+local function fx(R,c,p,to,r)
+    R.effects[#R.effects+1]={key=c.card.style,a=point(p),b=to and point(to),r=r,ts=R.time,ttl=.45}
+end
+local function hit(R,c,e,n,p,kind)
+    if not target(R,e) or n<1 then return end
+    local source=R.pack.fieldworks.operator(R)
+    if not source then return end
+    local d=E:create_entity("damage")
+    d.target_id=e.id d.source_id=source.id d.damage_type=kind or DAMAGE_MAGICAL d.value=floor(n)
+    table.insert(R.battle.damage_queue,d)
+    fx(R,c,p,e.pos)
+    c.hits=c.hits+1
+end
+local function heal(R,c,e,n)
+    if not living(R,e) or n<=0 or not R.heroes.is_ally(e) then return false end
+    local h=e.health
+    local gain=min(n,h.hp_max-h.hp)
+    if gain<=0 then return false end
+    h.hp=h.hp+gain c.healed=c.healed+gain
+    fx(R,c,e.pos,nil,18)
+    return true
+end
+local function summon(R,c,anchor)
+    c.guards={}
+    for i=1,2 do
+        local e=E:create_entity("soldier_reinforcement_base")
+        e.pos=point(anchor.pos)
+        e.nav_rally.pos=point(e.pos) e.nav_rally.center=point(e.pos)
+        e.reinforcement.duration=18 e.reinforcement.ts=R.time e.reinforcement.fade=true
+        -- The generic reinforcement prefab lacks the desktop squad panel binding.
+        e.info.portrait="gui_bottom_info_image_soldiers_0002"
+        e.info.i18n_key="SOLDIER_REINFORCEMENTS_M_2"
+        e.render.sprites[1].prefix="reinforcements_lvl1_2"
+        c.squad=c.squad or e.id
+        e.reinforcement.squad_id=c.squad
+        e.ui.can_select=true e.ui.can_click=true
+        e.motion.max_speed=88 e.health.hp_max=150 e.health.hp=150 e.health.armor=.16
+        e.melee.attacks[1].damage_min=6 e.melee.attacks[1].damage_max=10
+        e.level=1
+        e.expedition_role="oath"
+        for _,spr in ipairs(e.render.sprites) do spr.hidden=true end
+        if e.health_bar then e.health_bar.hidden=true end
+        c.guards[i]=e
+        R.game.simulation:queue_insert_entity(e)
+    end
+    c.next=R.time+(c.path==2 and .35 or 2) c.untilTime=R.time+18
+end
+local function garden(R,c)
+    if c.path==1 then
+        if living(R,c.anchor) then c.p=point(c.anchor.pos) end
+        if c.tier==2 then
+            local other=nearby(R,c.p,175,true,true)[1]
+            if other and other.health.hp<other.health.hp_max then c.anchor=other c.p=point(other.pos) end
+        end
+    end
+    local allies=nearby(R,c.p,c.card.r,true,true)
+    local enemies=nearby(R,c.p,c.card.r,false)
+    local n=0
+    for i=1,min(#allies,5) do if heal(R,c,allies[i],22) then n=n+1 end end
+    for i=1,min(#enemies,3) do hit(R,c,enemies[i],12,c.p) end
+    if c.path==2 and enemies[1] then
+        if n==0 and c.tier==2 then n=3 end
+        for j=1,n do hit(R,c,enemies[1+(j-1)%#enemies],15,c.p,DAMAGE_PHYSICAL) end
+    end
+    fx(R,c,c.p,nil,c.card.r)
+    c.count=c.count+1 c.next=R.time+2
+end
+local function mark(R,c,e)
+    c.marked[#c.marked+1]={e=e,hp=e.health.hp,p=point(e.pos)}
+    hit(R,c,e,24,c.p,DAMAGE_TRUE)
+end
+local function rewind(R,c)
+    local old=c.marked c.marked={}
+    for _,m in ipairs(old) do
+        if target(R,m.e) then
+            hit(R,c,m.e,min(90,(m.hp-m.e.health.hp)*.5),m.p,DAMAGE_TRUE)
+            if c.path==2 and c.tier==2 and c.count==0 then mark(R,c,m.e) end
+        elseif c.path==2 and (m.e.health.dead or m.e.health.hp<=0) then
+            local victims=nearby(R,m.e.pos or m.p,70,false)
+            for i=1,min(3,#victims) do hit(R,c,victims[i],25,m.p) end
+            fx(R,c,m.p,nil,70)
+        end
+    end
+    for _,m in ipairs(c.team) do heal(R,c,m.e,m.hp-m.e.health.hp) end
+    c.count=c.count+1 c.next=R.time+3
+end
+function M.cast(R,p)
+    local s=R.magic
+    if not s or not s.card or R.battle.paused or R.battle.game_outcome or not p or R.time<s.ready then return false end
+    local a=s.data[s.id]
+    local c={id=s.id,card=s.card,path=a.path,tier=a.tier,p=point(p),start=R.time,hits=0,healed=0,count=0}
+    local enemies=nearby(R,p,c.card.r,false)
+    local allies=nearby(R,p,c.card.r,true)
+    if not R.pack.fieldworks.operator(R) then return false end
+    local first=enemies[1]
+    if c.id==1 then
+        if not first then return false end
+        local prev,v,seen=p,first,{}
+        for j=1,4 do
+            hit(R,c,v,36,prev)
+            prev=v.pos seen[v]=true v=nil
+            for _,e in ipairs(nearby(R,prev,108,false)) do if not seen[e] then v=e break end end
+            if not v then break end
+        end
+        c.anchor=first c.last=point(first.pos) c.next=R.time+1
+        c.untilTime=R.time+(c.path==1 and 3.25 or 1.25)
+    elseif c.id==2 then
+        if not first and not (c.path==1 and allies[1]) then return false end
+        c.marked={} c.team={}
+        for i=1,min(6,#enemies) do mark(R,c,enemies[i]) end
+        if c.path==1 then
+            for _,e in ipairs(allies) do c.team[#c.team+1]={e=e,hp=e.health.hp} end
+        end
+        c.next=R.time+3 c.untilTime=R.time+(c.tier==2 and 6.25 or 3.25)
+    elseif c.id==3 then
+        if not first and not allies[1] then return false end
+        c.anchor=allies[1] c.untilTime=R.time+6.25
+        garden(R,c)
+    else
+        local anchor
+        for _,e in ipairs(allies) do
+            if e.nav_grid and not (e.vis and e.vis.flags and R.pack.arsenal.tools.flying(e)) then anchor=e break end
+        end
+        for _,e in ipairs(enemies) do
+            if not R.pack.arsenal.tools.flying(e) and (not anchor or d2(e.pos,p)<d2(anchor.pos,p)) then anchor=e break end
+        end
+        if not anchor then return false end
+        c.p=point(anchor.pos) summon(R,c,anchor)
+    end
+    fx(R,c,c.p,nil,c.card.r)
+    s.aim=false s.ready=R.time+c.card.cd s.active=c s.casts=s.casts+1
+    if a.xp<5 then
+        a.xp=a.xp+1
+        local saved=M.save(s.data)
+        if not saved or a.xp==2 or a.xp==5 then
+            R.ui.notice=saved and "Новая ступень в заклинаниях" or "Опыт не сохранён"
+            R.ui.noticeEnd=R.time+3
+        end
+    end
+    return true
+end
+local function guards(R,c)
+    local n,alive=0,nil
+    for _,e in ipairs(c.guards) do
+        if living(R,e) then
+            n=n+1 alive=e
+            for _,spr in ipairs(e.render.sprites) do spr.hidden=true end
+        end
+    end
+    if n==1 and c.path==1 and c.tier==2 and not c.lastStand and R.time<c.untilTime-.1 then
+        local lost=c.guards[1]==alive and c.guards[2] or c.guards[1]
+        if lost.health.dead or lost.health.hp<=0 then
+            heal(R,c,alive,150)
+            c.lastStand=true R.magic.ready=max(R.time,R.magic.ready-8)
+        end
+    end
+    if R.time<c.next then return end
+    c.next=R.time+2
+    for _,e in ipairs(c.guards) do
+        if living(R,e) and not (e.unit and e.unit.is_stunned) then
+            if c.path==1 and n==2 then heal(R,c,e,16)
+            elseif c.path==2 then
+                local list=nearby(R,e.pos,155,false)
+                local v=list[1]
+                if v then
+                    hit(R,c,v,16,e.pos,DAMAGE_PHYSICAL)
+                    if c.tier==2 then
+                        local dx,dy=v.pos.x-e.pos.x,v.pos.y-e.pos.y
+                        -- A guard may spawn on its first target. Aim along the next
+                        -- enemy in that case, so a point-blank spear can pierce.
+                        if dx*dx+dy*dy<1 and list[2] then
+                            dx,dy=list[2].pos.x-e.pos.x,list[2].pos.y-e.pos.y
+                        end
+                        local d=max(1,dx*dx+dy*dy)
+                        local total=0
+                        for i=2,#list do
+                            local x,y=list[i].pos.x-e.pos.x,list[i].pos.y-e.pos.y
+                            if x*dx+y*dy>=d-.001 and (x*dy-y*dx)^2<=18^2*d then
+                                hit(R,c,list[i],16,v.pos,DAMAGE_PHYSICAL)
+                                total=total+1 if total==2 then break end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+function M.tick(R,game,dt)
+    local s=R.magic
+    if not s.data.slot and R.pack.career.slot() then M.start(R) s=R.magic end
+    if game.game_gui.mode~="IDLE" or game.game_gui.gui_hud_hidden or R.battle.game_outcome then s.aim=false end
+    local c=s.active
+    if not c or dt<=0 or R.battle.game_outcome then return end
+    if c.id==4 then guards(R,c)
+    elseif R.time>=c.next then
+        if c.id==1 then
+            if c.path==1 and c.count<3 then
+                local v=nearby(R,c.p,c.card.r,false)[1]
+                if v then
+                    hit(R,c,v,18,c.p)
+                    if c.tier==2 then heal(R,c,nearby(R,c.p,c.card.r,true,true)[1],18) end
+                end
+                c.count=c.count+1 c.next=R.time+1
+            elseif c.path==2 and c.count==0 then
+                if target(R,c.anchor) then hit(R,c,c.anchor,60,c.last,DAMAGE_TRUE)
+                elseif c.tier==2 and (c.anchor.health.dead or c.anchor.health.hp<=0) then
+                    local ls=nearby(R,c.anchor.pos or c.last,135,false)
+                    for i=1,min(#ls,2) do hit(R,c,ls[i],60,c.last,DAMAGE_TRUE) end
+                end
+                c.count=1
+            end
+        elseif c.id==2 and c.count<(c.tier==2 and 2 or 1) then rewind(R,c)
+        elseif c.id==3 and c.count<4 then garden(R,c) end
+    end
+    if R.time>=c.untilTime then
+        if c.guards then
+            for _,e in ipairs(c.guards) do
+                if living(R,e) then e.health.hp=0 end
+            end
+        end
+        s.active=nil
+    end
+end
+function M.draw(R,game)
+    local s=R.magic
+    if not s or not s.card then return end
+    local gui=game.game_gui
+    local z=game.game_scale*game.camera.zoom
+    local color=R.pack.art.palette[s.card.style][2]
+    local function ring(p,r,alpha)
+        local x,y=gui:g2s(p)
+        g.setColor(color[1],color[2],color[3],alpha*.12)
+        g.ellipse("fill",x,y,r*z,r*z*.78,56)
+        g.setColor(color[1],color[2],color[3],alpha)
+        g.setLineWidth(z*1.6) g.ellipse("line",x,y,r*z,r*z*.78,56)
+        for j=1,6 do
+            local angle=j*math.pi/3+R.time*.72
+            local u,v=x+math.cos(angle)*r*z,y+math.sin(angle)*r*z*.78
+            g.polygon("fill",u-3*z,v,u,v-5*z,u+3*z,v,u,v+5*z)
+        end
+    end
+    if s.aim then
+        local ctx=battle_point(game,love.mouse.getPosition())
+        if ctx then
+            local x,y=gui:s2g(ctx)
+            ring({x=x,y=y},s.card.r,220)
+        end
+    end
+    local c=s.active
+    if not c then return end
+    if c.id==4 then
+        for i,e in ipairs(c.guards) do
+            if living(R,e) then
+                local x,y=gui:g2s(e.pos)
+                x=x+(i==1 and -6 or 6)*z
+                local atk=e.melee.attacks[1].ts or -10
+                R.pack.art.actor("rock",x,y,.85*z,i==1 and 1 or -1,R.time,not e.motion.arrived,max(0,min(1,(R.time-atk)/.43)))
+                g.setColor(33,25,24,235) g.rectangle("fill",x-12*z,y-34*z,24*z,4*z)
+                g.setColor(124,239,98,255) g.rectangle("fill",x-11*z,y-33*z,22*z*e.health.hp/e.health.hp_max,2*z)
+            end
+        end
+    elseif c.id==2 then
+        for _,m in ipairs(c.marked) do if living(R,m.e) then ring(m.e.pos,13,185) end end
+        for _,m in ipairs(c.team) do if living(R,m.e) then ring(m.e.pos,15,155) end end
+    elseif c.id==3 or c.path==1 then ring(c.p,c.card.r,151)
+    elseif c.path==2 and living(R,c.anchor) then ring(c.anchor.pos,18,218) end
+end
+return M
+
+end)()
+
+R.pack.grimoire=(function()
+local M={}
+local g=love.graphics
+local min,max=math.min,math.max
+local ink,wood,slate={40,28,21},{64,43,29},{63,58,77}
+local silver,gold,cream,jade={166,157,174},{255,210,97},{255,244,218},{153,246,145}
+local function icon(R,k,x,y,size,clock)
+    local pal=R.pack.art.palette[R.pack.spells.book[k].style]
+    local pulse=math.sin(clock*2.7)*1.3
+    g.push("all") g.translate(x,y) g.scale(size/56)
+    g.setColor(pal[1]) g.circle("fill",0,0,23,24)
+    g.setColor(pal[2][1],pal[2][2],pal[2][3],91) g.circle("fill",0,0,18+pulse,24)
+    local function fill(c,...)
+        g.setColor(c) g.polygon("fill",...)
+        g.setLineWidth(1.7) g.setColor(ink) g.polygon("line",...)
+    end
+    local function line(c,width,...)
+        g.setLineWidth(width+2.5) g.setColor(ink) g.line(...)
+        g.setLineWidth(width) g.setColor(c) g.line(...)
+    end
+    if k==1 then
+        line(pal[2],2,-19,-4,-12,1,-17,9)
+        line(pal[2],2,10,-10,20,-7,16,-2)
+        fill(gold,2,-20,13,-20,2,-4,12,-4,-11,21,-4,4,-14,4)
+        g.setColor(pal[3]) g.polygon("fill",4,-17,8,-17,-5,0,-8,0)
+    elseif k==2 then
+        line(gold,3,-14,-16,14,-16) line(gold,3,-14,16,14,16)
+        fill(pal[3],-11,-13,11,-13,9,-7,0,1,-9,-7)
+        fill(pal[2],-11,13,11,13,9,7,0,-1,-9,7)
+        g.setColor(gold) g.polygon("fill",-6,-9,6,-9,0,-3)
+        g.circle("fill",0,4+pulse,2)
+    elseif k==3 then
+        for i=1,5 do
+            g.rotate(math.pi*.4)
+            fill(pal[2],0,1,-8,-10,-4,-19,0,-21-pulse,7,-14,6,-7)
+            g.setColor(pal[3]) g.polygon("fill",0,-4,-3,-12,0,-16)
+        end
+        g.setColor(ink) g.circle("fill",0,0,7) g.setColor(gold) g.circle("fill",0,0,5)
+    else
+        line(cream,3,-16,15,14,-15) line(cream,3,16,15,-14,-15)
+        fill(gold,0,-15,15,-10,13,4,8,13,0,19,-8,13,-13,4,-15,-10)
+        fill(pal[1],0,-10,10,-7,8,5,0,14,-8,5,-10,-7)
+        g.setColor(cream) g.polygon("fill",0,-8,4,0,0,8,-4,0)
+    end
+    g.pop()
+end
+function M.action(R,v,act)
+    if type(act)=="number" then v.k=act v.error=nil v.info=nil return end
+    local p,k=v.deck,v.k
+    if not k or p.slot~=R.pack.career.slot() then return end
+    local a=p[k]
+    if act=="equip" then p.pick=p.pick==k and 0 or k
+    elseif act=="reset" then a.path=0 a.tier=0
+    elseif act:sub(1,1)=="r" then
+        local path,tier=tonumber(act:sub(2,2)),tonumber(act:sub(3,3))
+        if a.xp<(tier==1 and 2 or 5) then v.info="Нужно применений   "..(tier==1 and 2 or 5) return end
+        if tier==2 and (a.path~=path or a.tier==0) then v.info="Сначала выбери первую ступень" return end
+        if a.path==path and a.tier>=tier then return end
+        a.path=path a.tier=tier
+    else return end
+    v.info=nil v.error=not R.pack.spells.save(p)
+    if v.error then v.deck=R.pack.spells.load(R) end
+end
+function M.room(R,v)
+    local sk=R.pack.ui.skin
+    local panel,text,wrap=sk.panel,sk.text,sk.wrap
+    local w,h=g.getDimensions()
+    local z=min(w/1024,h/768)
+    local mx,my=love.mouse.getPosition()
+    mx,my=(mx-w/2)/z,(my-h/2)/z
+    g.translate(w/2,h/2) g.scale(z,z)
+    v.boxes={}
+    local function box(id,x,y,a,b)
+        v.boxes[#v.boxes+1]={w/2+x*z,h/2+y*z,a*z,b*z,id}
+        return sk.inside(x,y,a,b,mx,my)
+    end
+    local f,b,clock=v.font,v.body,love.timer.getTime()
+    local p=v.deck
+    for i=1,4 do
+        local x=78+(i-1)*61
+        local hover=box(i,x,-174,54,54)
+        panel(x,-174,54,54,ink,v.k==i and gold or hover and cream or silver)
+        icon(R,i,x+27,-148,53,clock)
+        g.setColor(ink) g.circle("fill",x+5,-126,9)
+        text(b,p[i].tier+1,x+5,-133,13,cream,12)
+        if p.pick==i then
+            g.setColor(ink) g.circle("fill",x+48,-126,9)
+            g.setColor(jade) g.setLineWidth(3) g.line(x+43,-126,x+47,-122,x+54,-131)
+        end
+    end
+    local k=v.k
+    if not k then return end
+    local a,card=p[k],R.pack.spells.book[k]
+    box("shield",-349,-99,698,374)
+    panel(-349,-99,698,374,wood,silver)
+    panel(-341,-90,242,355,ink)
+    text(f,card.name,-220,-81,23,gold,222)
+    icon(R,k,-220,2,106,clock)
+    text(b,"Откат  "..card.cd.." с    ·    Радиус  "..card.r,-220,59,16,jade,217)
+    wrap(b,card.body,-220,84,216,16,cream,5)
+    text(b,"Опыт   "..a.xp.." / 5",-220,168,16,cream,210)
+    for j=1,5 do sk.shape(-318+(j-1)*40,191,37,8,j<=a.xp and {90,208,251} or slate,2) end
+    local equip=box("equip",-329,209,218,45)
+    panel(-329,209,218,45,p.pick==k and slate or {46,100,64},equip and cream or gold)
+    text(f,p.pick==k and "Убрать из набора" or "Взять в бой",-220,218,22,cream,200)
+    text(f,"Две школы",-81,-81,25,gold,200,true)
+    local hover=box("reset",170,-86,117,34)
+    panel(170,-86,117,34,slate,hover and gold or silver)
+    text(b,"Сбросить",228,-79,16,cream,102)
+    local close=box("back",300,-86,35,34)
+    panel(300,-86,35,34,slate,close and gold or silver)
+    text(b,"×",317,-82,22,cream,30)
+    text(b,"Выбери один путь. Сменить его можно бесплатно.",122,-43,15,cream,417)
+    for path=1,2 do
+        local l=-89+(path-1)*216
+        for tier=1,2 do
+            local y=-16+(tier-1)*117
+            local d=card[path][tier]
+            local active=a.path==path and a.tier>=tier
+            local need=tier==1 and 2 or 5
+            local hot=box("r"..path..tier,l,y,209,109)
+            local ok=a.xp>=need and (tier==1 or a.path==path)
+            panel(l,y,209,109,active and {47,82,52} or ink,hot and cream or active and jade or ok and gold or silver)
+            text(f,d[1],l+104,y+7,18,active and jade or gold,189)
+            wrap(b,d[2],l+104,y+31,187,14,cream,4)
+            text(b,active and "Изучено" or ok and "Изучить" or a.xp<need and ("Нужно опыта   "..need) or "Нужна I ступень",l+104,y+86,14,active and jade or ok and gold or silver,185)
+        end
+        g.setColor(a.path==path and jade or silver)
+        g.polygon("fill",l+98,91,l+110,91,l+104,100)
+    end
+    text(b,v.error and "Не удалось записать выбор" or v.info or "За успешное применение +1 опыта",122,218,16,gold,410)
+    text(b,"Дополнительное место    ·    ЛКМ или D в бою",122,241,15,cream,410)
+end
+local function rect(R,w,h)
+    local gui=R.game.game_gui
+    local extra=gui.window:ci("power_button_4")
+    if extra and not extra.hidden then return w-91,h-103,69 end
+    return 389,h-82,69
+end
+function M.key(R,game,k,rep)
+    local s=R.magic
+    if not s or not s.card then return end
+    local gui=game.game_gui
+    if k=="d" and not game.store.paused and not gui.gui_hud_hidden and not R.ui.open and not R.shop.open and
+        (gui.mode=="IDLE" or gui.mode==GUI_MODE_RALLY_HERO or gui.mode==GUI_MODE_RALLY_RE or (gui.mode or ""):match("^POWER_")) then
+        if not rep then
+            if gui.mode~="IDLE" then gui.c_deselect() end
+            if R.time>=s.ready then
+                if R.field then R.field.mode=nil end
+                if R.pet then R.pet.selected=false end
+                s.aim=not s.aim
+            end
+        end
+        return true
+    elseif s.aim and not rep then
+        s.aim=false
+        if k=="escape" or k=="s" then return true end
+    end
+end
+function M.press(R,game,x,y,b)
+    local s=R.magic
+    if not s or not s.card or R.ui.open then return end
+    local sk=R.pack.ui.skin
+    local z,w,h=sk.metrics()
+    local l,t,size=rect(R,w,h)
+    if sk.inside(l,t,size,size,x/z,y/z) then
+        if b==1 then M.key(R,game,"d",false) else s.aim=false end
+        return true
+    end
+    if not s.aim then return end
+    if b~=1 then s.aim=false return true end
+    local ctx=battle_point(game,x,y)
+    if not ctx then s.aim=false return end
+    local u,v=game.game_gui:s2g(ctx)
+    if not R.pack.spells.cast(R,{x=u,y=v}) then
+        R.ui.notice=s.id==4 and "Нужна наземная цель" or "Нет подходящей цели"
+        R.ui.noticeEnd=R.time+1.4
+    end
+    return true
+end
+function M.hud(R,z,w,h,mx,my)
+    local s=R.magic
+    if not s or not s.card or R.ui.open then return end
+    local sk=R.pack.ui.skin
+    local x,y,size=rect(R,w,h)
+    local f,b=R.ui.font,R.ui.body
+    local card=s.card
+    local a=s.data[s.id]
+    local hover=sk.inside(x,y,size,size,mx,my)
+    local wait=R.pack.fieldworks.seconds(s.ready-R.time)
+    sk.panel(x,y,size,size,ink,s.aim and jade or hover and cream or gold)
+    icon(R,s.id,x+34,y+33,65,R.time)
+    if wait>0 then
+        sk.shape(x+3,y+3,size-6,size-7,{16,14,24,164},7)
+        sk.text(f,wait.."с",x+35,y+18,27,cream,55)
+    end
+    sk.panel(x+19,y+53,31,20,slate,silver)
+    sk.text(b,"D",x+34,y+54,14,cream,22)
+    if hover or s.aim then
+        local l=max(6,min(w-343,x-115))
+        if s.aim and not hover then
+            sk.panel(l,y-42,337,35,ink,silver)
+            sk.text(b,"ЛКМ   применить     ПКМ   отменить",l+168,y-35,16,cream,317)
+        else
+            local top=y-159-a.tier*52
+            sk.panel(l,top,337,152+a.tier*52,ink,silver)
+            sk.text(f,card.name.."   ·   "..card.cd.." с",l+168,top+9,21,gold,311)
+            sk.wrap(b,card.body,l+168,top+38,307,16,cream,4)
+            for i=1,a.tier do
+                local d=card[a.path][i]
+                sk.wrap(b,d[1].."   "..d[2],l+168,top+104+52*(i-1),305,15,jade,3)
+            end
+            sk.text(b,"Опыт  "..a.xp.."/5     ·     ЛКМ или D",l+168,y-37,16,gold,301)
+        end
+    end
+end
+M.rect=rect
+return M
+
+end)()
+
+local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","career","workshop","roster","spells","grimoire","ui"}
 local function setup(game)
     R.game=game
     for _,k in ipairs(parts) do
@@ -6495,7 +7103,7 @@ local function start(game)
             if child==gui.layer_gui and R.battle==game.store then
                 local g=love.graphics
                 g.push("all") g.origin() g.setShader()
-                for _,k in ipairs({"arsenal","fieldworks","company","talents"}) do
+                for _,k in ipairs({"arsenal","fieldworks","company","talents","spells"}) do
                     local m=R.pack[k]
                     if m then call(k..".draw",m.draw,R,game) end
                 end

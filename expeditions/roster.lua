@@ -93,14 +93,16 @@ local function draw(R,v)
 end
 function M.install(R)
     local director=require("director")
-    local room,v,locked
+    local room,v,locked,power
     local function visible()
         local screen=director.active_item
         if R.failed.towerRoom or not screen or screen~=package.loaded.screen_map or not screen.window then room=nil v=nil return end
         if not room or room.parent~=screen.window then room=screen.window:ci("tower_room_view") end
-        if not room or room.hidden then v=nil return end
-        if not v or v.slot~=R.pack.career.slot() then
-            v={slot=R.pack.career.slot(),deck=M.load(R),boxes={},font=require("klove.font_db"):f("hud",40),
+        if not power or power.parent~=screen.window then power=screen.window:ci("power_room_view") end
+        local magic=power and not power.hidden
+        if not magic and (not room or room.hidden) then v=nil return end
+        if not v or v.magic~=magic or v.slot~=R.pack.career.slot() then
+            v={slot=R.pack.career.slot(),magic=magic,deck=magic and R.pack.spells.load(R) or M.load(R),boxes={},font=require("klove.font_db"):f("hud",40),
                 body=g.newFont("_assets/kr6-desktop/fonts/DroidSansBold.ttf",30)}
         end
         return v
@@ -112,7 +114,7 @@ function M.install(R)
             local current=visible()
             if current then
                 g.push("all") locked=true g.origin() g.setScissor() g.setShader()
-                draw(R,current)
+                if current.magic then R.pack.grimoire.room(R,current) else draw(R,current) end
             end
         end
         if director.active_item==package.loaded.screen_map and director.active_item then
@@ -130,6 +132,7 @@ function M.install(R)
                 if R.pack.ui.skin.inside(box[1],box[2],box[3],box[4],x,y) then
                     local act=box[5]
                     if b==2 or act=="back" then state.k=nil
+                    elseif b==1 and state.magic then R.pack.grimoire.action(R,state,act)
                     elseif b==1 and act=="equip" then toggle(R,state)
                     elseif b==1 and info[act] then state.k=act end
                     captured[b]=true return
@@ -146,7 +149,16 @@ function M.install(R)
     function love.keypressed(k,sc,rep,...)
         if visible() then
             local a=sc or k
-            if info[a] or v.k and (k=="escape" or k=="return" or k=="left" or k=="right") then
+            if v.magic then
+                if v.k and (k=="escape" or k=="left" or k=="right" or k=="return") then
+                    if not rep then
+                        if k=="escape" then v.k=nil
+                        elseif k=="return" then R.pack.grimoire.action(R,v,"equip")
+                        else R.pack.grimoire.action(R,v,1+(v.k-1+(k=="left" and -1 or 1))%4) end
+                    end
+                    captured[k]=true return
+                end
+            elseif info[a] or v.k and (k=="escape" or k=="return" or k=="left" or k=="right") then
                 if not rep then
                     if info[a] then v.k=a
                     elseif k=="escape" then v.k=nil

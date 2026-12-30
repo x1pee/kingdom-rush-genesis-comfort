@@ -105,11 +105,12 @@ function M.tick(R,game)
         u.noticeEnd=R.time+6
     end
 end
-local translate={["т"]="n",["Т"]="n",["п"]="g",["П"]="g",["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
+local translate={["в"]="d",["В"]="d",["т"]="n",["Т"]="n",["п"]="g",["П"]="g",["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
 function M.key(R,game,k,rep)
     if type(k)~="string" then return end
     k=translate[k] or k
     local gui=game.game_gui
+    if R.pack.grimoire.key(R,game,k,rep) then return true end
     if R.field and R.field[k] and (k=="b" or k=="v" or k=="n") and not R.field.enabled[k] then return end
     if k=="g" and gui.mode=="TOWER_MENU" and not game.store.paused and not gui.gui_hud_hidden then
         return R.pack.workshop.key(R,game,k,rep)
@@ -226,6 +227,7 @@ function M.press(R,game,x,y,b)
             return true
         end
     end
+    if R.pack.grimoire.press(R,game,x,y,b) then return true end
     if u.open then u.open=false return true end
     if R.field and R.field.mode then
         if b==2 then R.field.mode=nil return true end
@@ -345,6 +347,7 @@ function M.draw(R,game)
     local f,b=u.font,u.body
     g.scale(z,z)
     if R.shop.open then return R.pack.workshop.draw(R,game,z,w,h,mx,my) end
+    R.pack.grimoire.hud(R,z,w,h,mx,my)
     if not u.open and not (R.field and R.field.mode) then draw_recovery(R,game,z,w,h) end
     local right=w-103
     local hint
