@@ -6,11 +6,26 @@ local families={
     rune={"Магия","arc","drain","solo","spark","ward"},
     siege={"Артиллерия","shell","crush","scatter","pick","flare"},
     guard={"Казармы","aid","crush","rescue","ward","charge"},
-    n={"Родник","aid","ward","drain","rescue","arc"},
-    b={"Дозорная башня","pick","sky","solo","hunt","charge"},
-    v={"Огненный маяк","flare","drain","shell","spark","scatter"}
+    n={"Родник","dew","cascade","thorns","sanctuary","tide"},
+    b={"Дозорная башня","skewer","falcon","pin","bounty","rear"},
+    v={"Огненный маяк","kiln","wildfire","cinder","brand","comet"}
 }
 local upgrades={
+    skewer={"Стальной вертел",85,6,"Болт летит в дальнюю цель, пробивая до трёх врагов на пути."},
+    falcon={"Соколиная охота",70,5,"Сбивает летуна. Второй болт уходит в наземную цель под ним."},
+    pin={"В упор",95,6,"Бьёт сквозь броню занятого в бою врага и лечит союзника рядом."},
+    bounty={"Кровавая зарубка",100,8,"Удар по цели ниже трети ОЗ. При гибели за 1 с взводит новый залп."},
+    rear={"Тетива-близнец",110,7,"Стреляет в ближнего и дальнего. Если враг один, второй болт пробивает броню."},
+    kiln={"Жар кузни",90,7,"Взрыв по плотной группе. За каждого задетого врага лечит бойца рядом."},
+    wildfire={"Беглый огонь",115,8,"Пламя прыгает до четырёх раз. Каждый прыжок удлиняет следующий."},
+    cinder={"Зола",75,5,"Обжигает врага. Через секунду пепел взрывается на том же месте."},
+    brand={"Тавро",95,7,"Метка на сильнейшем. Через 2 с вспыхивает там, куда он дошёл."},
+    comet={"Раскол солнца",120,10,"Три метеора бьют разные цели. Лишние летят в самую сильную."},
+    dew={"Живая роса",70,6,"Лечит раненого. Остаток лечения переходит следующему бойцу."},
+    cascade={"Каскад",90,8,"Лечение проходит цепью до четырёх бойцов, выходя за радиус башни."},
+    thorns={"Терновая чаша",85,6,"От раненого бойца летят шипы в трёх врагов вокруг него."},
+    sanctuary={"Последний рубеж",125,12,"Спасает бойца ниже трети ОЗ и ускоряет следующий импульс родника."},
+    tide={"Прилив",105,9,"Волна лечит до пяти бойцов. За каждого раненого бьёт ещё одного врага."},
     hunt={"Следопыт",65,6,"Стрела в самого раненого. При ОЗ ниже трети пробивает броню."},
     sky={"Перехват",55,4,"Сбивает до двух воздушных целей магическим залпом."},
     fork={"Развилка",80,7,"Три стрелы бьют разных врагов. Нужны хотя бы две цели."},
@@ -102,11 +117,162 @@ function M.buy(R,i)
     s.active=true R.arsenal.active=true
     return true
 end
+-- Field equipment uses its own actions, with delayed effects bound to the purchase.
+local function fieldAction(R,t,key,src)
+    local s,a=R.arsenal,R.pack.arsenal.tools
+    local field=R.field[t.id]
+    local p,r=t.p,field.r
+    local g={e=src,key=({b="lance",v="forge",n="sanctum"})[t.id]}
+    local from={x=p.x,y=p.y+29}
+    local power=8+min(18,(R.battle.level_idx or 1))*.6
+    local function strike(target,mult,kind,origin)
+        a.ray(s,g,origin or from,target,power*mult,kind or DAMAGE_MAGICAL)
+    end
+    local function heal(e,n) return a.heal(s,g,e,n) end
+    if t.id=="n" then
+        local first=a.injured(s.allies,p,r)
+        if not first then return false end
+        if key=="dew" then
+            local pool=floor(power*2.7)
+            local extra=pool-heal(first,pool)
+            if extra>0 then heal(a.injured(s.allies,p,r,first),extra) end
+        elseif key=="cascade" then
+            local prev=first
+            local seen={}
+            for i=1,4 do
+                if not prev then break end
+                heal(prev,power) seen[prev]=true
+                local best,d=nil,113^2
+                for _,ally in ipairs(s.allies) do
+                    local delta=a.distance(prev.pos,ally.pos)
+                    if delta<=d and not seen[ally] and ally.health.hp<ally.health.hp_max then best,d=ally,delta end
+                end
+                prev=best
+            end
+        elseif key=="thorns" then
+            local foes=a.nearby(s.enemies,first.pos,89,false)
+            if not foes[1] then return false end
+            for i=1,min(3,#foes) do strike(foes[i],1.2,DAMAGE_PHYSICAL,first.pos) end
+        elseif key=="sanctuary" then
+            if first.health.hp*3>=first.health.hp_max then return false end
+            heal(first,power*4)
+            field.fire=min(field.fire or R.time,R.time+.15)
+        elseif key=="tide" then
+            local n=0
+            for _,e in ipairs(s.allies) do
+                if a.distance(p,e.pos)<=r*r and heal(e,power)>0 then
+                    n=n+1 if n>=5 then break end
+                end
+            end
+            local foes=a.nearby(s.enemies,p,r,false)
+            for i=1,min(n,#foes) do strike(foes[i],1) end
+        else return false end
+        return true
+    end
+    local foes=a.nearby(s.enemies,p,r,key=="kiln" or key=="brand" or key=="cinder",key=="comet" and a.stronger or nil)
+    local e=foes[1]
+    if not e then return false end
+    local far=foes[#foes]
+    if key=="skewer" then
+        strike(far,1.7,DAMAGE_PHYSICAL)
+        local dx,dy=far.pos.x-p.x,far.pos.y-p.y
+        local d=max(1,dx*dx+dy*dy)
+        local count=0
+        for i=1,#foes-1 do
+            local x,y=foes[i].pos.x-p.x,foes[i].pos.y-p.y
+            local f=(x*dx+y*dy)/d
+            if f>=0 and f<=1 and (x*dy-y*dx)^2<=17^2*d then
+                strike(foes[i],1.45,DAMAGE_PHYSICAL)
+                count=count+1 if count==3 then break end
+            end
+        end
+    elseif key=="falcon" then
+        for _,v in ipairs(foes) do
+            if a.flying(v) then
+                strike(v,2.1,DAMAGE_TRUE)
+                for _,u in ipairs(foes) do
+                    if not a.flying(u) and a.distance(u.pos,v.pos)<84^2 then strike(u,1.7,DAMAGE_PHYSICAL,v.pos) break end
+                end
+                return true
+            end
+        end
+        return false
+    elseif key=="pin" then
+        for _,v in ipairs(foes) do
+            if a.blocked(v) then
+                strike(v,2,DAMAGE_TRUE)
+                heal(a.injured(s.allies,v.pos,74),power)
+                return true
+            end
+        end
+        return false
+    elseif key=="bounty" then
+        for _,v in ipairs(foes) do
+            if v.health.hp*3<v.health.hp_max then
+                strike(v,2.6,DAMAGE_PHYSICAL)
+                t.bounty={e=v,untilTime=R.time+1}
+                return true
+            end
+        end
+        return false
+    elseif key=="rear" then
+        strike(e,1.65,DAMAGE_PHYSICAL)
+        strike(far,1.65,e==far and DAMAGE_TRUE or DAMAGE_PHYSICAL)
+    elseif key=="kiln" then
+        local best,n=nil,1
+        for _,v in ipairs(foes) do
+            local hits=#a.nearby(foes,v.pos,57,true)
+            if hits>n then best,n=v,hits end
+            if n>=5 then break end
+        end
+        if not best then return false end
+        local hits=a.ring(s,g,best.pos,57,5,power*1.35,DAMAGE_MAGICAL)
+        heal(a.injured(s.allies,best.pos,112),hits*5)
+    elseif key=="wildfire" then
+        local prev,seen=from,{}
+        for j=1,5 do
+            strike(e,1,DAMAGE_MAGICAL,prev)
+            seen[e]=true prev=e.pos
+            e=a.nearby(s.enemies,prev,45+j*15,false,nil,seen)[1]
+            if not e then break end
+        end
+    elseif key=="cinder" then
+        strike(e,1.1)
+        t.cinder={p={x=e.pos.x,y=e.pos.y},due=R.time+1,damage=power*1.55}
+    elseif key=="brand" then
+        for _,v in ipairs(foes) do if v.health.hp>e.health.hp then e=v end end
+        strike(e,.7)
+        t.brand={p={x=e.pos.x,y=e.pos.y},e=e,due=R.time+2,damage=power*2}
+    elseif key=="comet" then
+        for j=1,3 do strike(foes[j] or e,1.75,DAMAGE_MAGICAL,{x=(foes[j] or e).pos.x+24*j,y=(foes[j] or e).pos.y+148}) end
+    else return false end
+    return true
+end
+local function resolve(R,t,src)
+    if t.bounty then
+        local q=t.bounty
+        if R.time>q.untilTime then t.bounty=nil
+        elseif q.e.health.dead or q.e.health.hp<=0 then
+            local b=R.field.b
+            b.fire=R.time b.cycle=2
+            t.bounty=nil
+        end
+    end
+    for _,key in ipairs({"brand","cinder"}) do
+        local d=t[key]
+        if d and R.time>=d.due then
+            local target=d.e and R.arsenal.live[d.e] and d.e.pos or d.p
+            R.pack.arsenal.tools.ring(R.arsenal,{e=src,key="forge"},target,68,5,d.damage,DAMAGE_MAGICAL)
+            t[key]=nil
+        end
+    end
+end
 local function fire(R,t,key,src)
+    if not t.e then return fieldAction(R,t,key,src) end
     local a=R.pack.arsenal.tools
     local s=R.arsenal
     local pos=t.p
-    local radius=t.e and min(320,tonumber(t.e.attacks and t.e.attacks.range) or 170) or R.field[t.id].r
+    local radius=min(320,tonumber(t.e.attacks and t.e.attacks.range) or 170)
     local ground=key=="shell" or key=="flare" or key=="crush" or key=="scatter" or key=="charge"
     local g={e=src,key=ground and "forge" or "coil"}
     local from={x=pos.x,y=pos.y+36}
@@ -186,6 +352,7 @@ function M.tick(R,game,dt)
         if not t.sleep and next(t.owned) then
             local src=t.e or R.pack.fieldworks.operator(R)
             if src then
+                if not t.e then resolve(R,t,src) end
                 for i=1,5 do
                     if t.owned[i] and t.due[i]<=R.time then
                         local key=families[t.group][i+1]
@@ -198,6 +365,14 @@ function M.tick(R,game,dt)
     end
 end
 
+function M.inspect(R,k)
+    local s=R.shop
+    s.id=k s.flashFor=nil scan(R)
+    if s.id~=k then return false end
+    s.open=true
+    if R.pet then R.pet.selected=false end
+    return true
+end
 local function change(s,delta)
     if #s.list==0 then return end
     s.target=s.list[1+(s.target.order-1+delta)%#s.list]
@@ -246,6 +421,14 @@ function M.press(R,game,x,y,b)
     local l,t=layout(w,h)
     local u,v=x/z-l,y/z-t
     if b~=1 or skin.inside(326,8,41,40,u,v) then s.open=false
+    elseif s.target and (s.target.group=="b" or s.target.group=="v") and skin.inside(0,535,378,53,u,v) then
+        local k=s.target.group
+        local device=R.field[k]
+        local use=device.master
+        local act=use and R.pack.fieldworks.special or R.pack.fieldworks.upgrade
+        local ok,msg=act(R,k,use and k=="b" and u>=204)
+        s.flash,s.untilTime,s.flashFor=msg,R.time+1.6,k
+        if ok and use then s.open=false R.ui.notice=msg R.ui.noticeEnd=R.time+1.6 end
     elseif skin.inside(0,0,378,535,u,v) then
         if skin.inside(12,54,49,42,u,v) then change(s,-1)
         elseif skin.inside(317,54,49,42,u,v) then change(s,1)
@@ -298,6 +481,22 @@ function M.draw(R,game,z,w,h,mx,my)
         text(b,own and (left>1 and left.." с" or "Куплено") or d[2].." мон.",l+305,y+9,16,
             own and green or game.store.player_gold>=d[2] and gold or {247,148,123},97)
         wrap(b,d[4].."   "..d[3].." с",l+189,y+30,326,16,cream,2)
+    end
+    if v.group=="b" or v.group=="v" then
+        local device=R.field[v.group]
+        local seconds=R.pack.fieldworks.seconds((device.cool or 0)-R.time)
+        local split=device.master and v.group=="b"
+        local bw=split and 202 or 378
+        local label=device.master and (v.group=="b" and "Общий залп" or "Огни застав") or
+            ("Открыть умение    "..R.pack.fieldworks.cost(v.group).." мон.")
+        if seconds>0 then label=label.."    "..seconds.." с" end
+        if s.flashFor==v.group and R.time<s.untilTime then label=s.flash end
+        panel(l,t+536,bw,48,slate,gold)
+        text(f,label,l+bw/2,t+547,19,gold,bw-20)
+        if split then
+            panel(l+204,t+536,174,48,slate,gold)
+            text(f,"В одну цель",l+291,t+547,19,gold,150)
+        end
     end
     text(b,v.sleep and "Башня временно недоступна" or "ЛКМ по башне или стрелки    ·    1–5 купить",l+189,t+487,16,gold,345)
     text(b,"G   Закрыть    ·    Бой продолжается",l+189,t+507,15,cream,340)

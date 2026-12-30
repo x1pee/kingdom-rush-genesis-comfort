@@ -6,6 +6,7 @@ local function slot()
     local i=tonumber(require("storage").active_slot_idx) or tonumber(main.params.slot)
     return i and i>=1 and i<=99 and i%1==0 and i or nil
 end
+M.slot=slot
 local function file(i,seq) return "Captains-"..i.."-"..(seq%2)..".txt" end
 local function level(h) return 1+floor(h.xp/5) end
 local function free(h) return level(h)-1-h[1]-h[2]-h[3] end

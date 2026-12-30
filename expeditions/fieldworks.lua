@@ -25,16 +25,17 @@ function M.start(R,game)
     R.field=nil
     if st.level_mode~=GAME_MODE_CAMPAIGN or not level or level<1 or level>24 then return end
     local force=({9,14,16,19,24,28,30,31,34,36,39,41,44,47,50,53,56,60,55,59,61,64,67,70})[level]
-    R.field={when=0,mode=nil,
+    R.field={when=0,mode=nil,enabled=R.pack.roster and R.pack.roster.load(R) or {b=true,v=true,n=true},
         n={name="Родник",key="n",power=14+floor(force*.25),r=168,period=3,delay=16,ready=0,cycle=0,price=160},
         b={name="Дозорная башня",key="b",power=force,r=220,period=1.05,delay=12,ready=0,cycle=0},
         v={name="Огненный маяк",key="v",power=floor(force*1.65),r=197,period=1.85,delay=14,ready=0,cycle=0}}
 end
-local function valid(R,key,p)
+local function valid(R,key,p,pad)
     if not R.field or not R.field[key] or not p or not p.x then return false end
     local old=R.field[key]
-    if old.ready>R.time then return false end
-    if not old.p and (old.price or 0)>(R.battle.player_gold or 0) then return false end
+    if not R.field.enabled[key] or old.ready>R.time then return false end
+    if pad and (R.battle.entities[pad.id]~=pad or not pad.tower or pad.tower.type~="holder" or pad.pending_removal or pad.tower.upgrade_to or pad.tower.blocked or (pad.tower.block_count or 0)>0 or pad.expeditionOwner) then return false end
+    if not old.p and not old.paid and (old.price or 0)>(R.battle.player_gold or 0) then return false end
     for _,k in ipairs({"b","v","n"}) do
         local other=R.field[k]
         if k~=key and other.p and range(other.p,p)<52^2 then return false end
@@ -43,16 +44,36 @@ local function valid(R,key,p)
     for _,e in pairs(R.battle.entities) do
         if e.tower and e.pos then
             local r=range(e.pos,p)
-            if r<49^2 then return false end
+            if e~=pad and r<49^2 then return false end
             if r<280^2 then near=true end
         end
     end
     return near
 end
-function M.place(R,key,p)
-    if R.battle.paused or R.battle.game_outcome or not valid(R,key,p) then return false end
+local function release(t)
+    local pad=t.pad
+    if not pad then return end
+    pad.expeditionOwner=nil
+    if pad.ui then pad.ui.can_click,pad.ui.can_select=t.click,t.select end
+    for _,v in ipairs(t.sprites) do v[1].hidden=v[2] end
+    t.sprites=nil t.pad=nil
+end
+function M.place(R,key,p,pad)
+    if R.battle.paused or R.battle.game_outcome or not valid(R,key,p,pad) then return false end
     local t=R.field[key]
-    if not t.p and t.price then R.battle.player_gold=R.battle.player_gold-t.price end
+    if not t.p and t.price and not t.paid then t.paid=true R.battle.player_gold=R.battle.player_gold-t.price end
+    release(t)
+    if pad then
+        t.pad=pad pad.expeditionOwner=key
+        if pad.ui then
+            t.click,t.select=pad.ui.can_click,pad.ui.can_select
+            pad.ui.can_click,pad.ui.can_select=false,false
+        end
+        t.sprites={}
+        for _,v in ipairs(pad.render and pad.render.sprites or {}) do
+            t.sprites[#t.sprites+1]={v,v.hidden} v.hidden=true
+        end
+    end
     t.p={x=p.x,y=p.y}
     t.ready=R.time+t.delay t.fire=R.time+1.35
     t.cycle=0 t.born=R.time t.targets=nil t.angle=0 t.shots=t.shots or 0
@@ -62,9 +83,13 @@ end
 local function operator(R)
     local source=R.pet and R.pet.e
     if source and source.health and not source.health.dead and source.health.hp>0 then return source end
+    local anchor
     for _,e in pairs(R.battle.entities) do
-        if e.hero and not e.enemy and e.health and not e.health.dead and e.health.hp>0 then return e end
+        if e.hero and not e.enemy and e.health and not e.health.dead and e.health.hp>0 and not e.pending_removal then return e end
+        if e.tower and not e.enemy and not e.pending_removal and (not anchor or e.id<anchor.id) then anchor=e end
     end
+    -- Keep deployed weapons working while the party is awaiting respawn.
+    return anchor
 end
 M.operator=operator
 -- Explicit second use after the purchase. Preserve the charge on an empty field.
@@ -140,9 +165,9 @@ function M.upgrade(R,key)
 end
 function M.aim(R,key)
     local field=R.field
-    if not field or not field[key] then return false end
+    if not field or not field[key] or not field.enabled[key] then return false end
     if field[key].ready>R.time then return true end
-    if key=="n" and not field.n.p and (R.battle.player_gold or 0)<field.n.price then
+    if key=="n" and not field.n.p and not field.n.paid and (R.battle.player_gold or 0)<field.n.price then
         R.ui.notice="Нужно монет  "..field.n.price R.ui.noticeEnd=R.time+1.6
         field.mode=nil return true
     end
@@ -179,6 +204,12 @@ function M.tick(R,game,dt)
     if not s or dt<=0 or R.time<s.when then return end
     s.when=R.time+.085
     if game.game_gui.mode~="IDLE" then s.mode=nil end
+    for _,k in ipairs({"b","v","n"}) do
+        local t=s[k]
+        if t.pad and (R.battle.entities[t.pad.id]~=t.pad or t.pad.tower.upgrade_to or t.pad.pending_removal) then
+            release(t) t.p=nil t.ready=R.time
+        end
+    end
     spring(R,s.n)
     if not s.b.p and not s.v.p then return end
     local source=operator(R)
@@ -269,7 +300,7 @@ local function post(t,tm)
     local lift=t.born and min(1,(tm-t.born)*1.5) or 1
     local r=t.fired and max(0,1-(tm-t.fired)/.34) or 0
     g.setColor(35,21,17,94) g.ellipse("fill",0,1,23,8,24)
-    g.scale(1,max(.02,lift))
+    g.translate(0,4*(1-lift)) g.scale(1,.78+.22*lift)
     block(stone,-19,0,-15,-9,15,-9,19,0,10,5,-11,5)
     block(metal,-14,-2,-10,-20,11,-20,14,-2,7,1,-7,1)
     block(timber,-5,1,-4,-12,4,-12,5,1)
@@ -306,6 +337,7 @@ local function post(t,tm)
         line(gold,2,-9,-19,9,-19)
     end
 end
+M.post=post
 function M.draw(R,game)
     local s=R.field
     if not s then return end

@@ -110,6 +110,7 @@ function M.key(R,game,k,rep)
     if type(k)~="string" then return end
     k=translate[k] or k
     local gui=game.game_gui
+    if R.field and R.field[k] and (k=="b" or k=="v" or k=="n") and not R.field.enabled[k] then return end
     if k=="g" and gui.mode=="TOWER_MENU" and not game.store.paused and not gui.gui_hud_hidden then
         return R.pack.workshop.key(R,game,k,rep)
     end
@@ -185,8 +186,12 @@ local function boxes(a,u,w,h,field)
     add(right-135,4,135,42,"c")
     if not u.open then
         local left=a and right-344 or right-135
-        if field then add(left-149,4,47,42,"n") add(left-99,4,47,42,"b") add(left-49,4,46,42,"v") end
-        add(left-(field and 199 or 49),4,47,42,"g")
+        if field then
+            for _,k in ipairs({"v","b","n"}) do
+                if field.enabled[k] then left=left-50 add(left+1,4,47,42,k) end
+            end
+        end
+        add(left-49,4,47,42,"g")
     end
     if a then
         add(right-344,4,147,42,"t")
@@ -205,6 +210,7 @@ local function boxes(a,u,w,h,field)
     return boxes
 end
 function M.press(R,game,x,y,b)
+    if R.pack.roster.press(R,game,x,y,b) then return true end
     if not ready(R,game) then return end
     local z,w,h=metrics()
     local a,u=R.pet,R.ui
@@ -232,6 +238,7 @@ function M.press(R,game,x,y,b)
         elseif b==1 then R.field.mode=nil return false end
         return true
     end
+    if R.pack.roster.inspect(R,game,x,y,b) then return true end
     if a and a.e then
         local gui=game.game_gui
         local ctx=battle_point(game,x,y)
@@ -329,6 +336,7 @@ local function draw_recovery(R,game,z,w,h)
 end
 
 function M.draw(R,game)
+    if R.pack.roster.build(R,game) then return end
     if not ready(R,game) then return end
     local u,a=R.ui,R.pet
     local z,w,h=metrics()
@@ -378,7 +386,12 @@ function M.draw(R,game)
                 local t=R.field[act]
                 local wait=t.ready-R.time
                 local label=wait>0 and R.pack.fieldworks.seconds(wait).."с" or act:upper()
-                text(f,label,x+bw/2,y+9,21,wait>0 and silver or (R.field.mode==act and jade or gold),bw-9)
+                if wait>0 then
+                    text(f,label,x+bw/2,y+9,21,silver,bw-9)
+                else
+                    R.pack.roster.icon(R,act,x+19,y+34,.63,R.time)
+                    text(b,label,x+bw-11,y+7,14,R.field.mode==act and jade or gold,13)
+                end
                 if t.master then
                     local f=t.cool and 1-max(0,t.cool-R.time)/(act=="b" and 29 or 32) or 1
                     g.setColor(f<1 and edge or jade)

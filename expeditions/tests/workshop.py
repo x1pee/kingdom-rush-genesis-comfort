@@ -10,7 +10,7 @@ from test_contracts import SETUP, run
 
 stub = SETUP.split("local M=(function()")[0]
 for key, path in [('arsenal','arsenal/module'),('fieldworks','fieldworks'),
-                  ('career','career'),('company','company'),('workshop','workshop')]:
+                  ('career','career'),('roster','roster'),('company','company'),('workshop','workshop')]:
     stub += f'R.pack.{key}=(function()\n' + (ROOT / (path+'.lua')).read_text('utf-8-sig') + '\nend)()\n'
 with (ROOT / "arsenal/towers.csv").open(encoding="utf-8-sig") as file:
     rows = list(csv.reader(file, delimiter=';'))
@@ -22,6 +22,7 @@ local A,W,C=R.pack.arsenal,R.pack.workshop,R.pack.career
 local files={}
 love.filesystem={isFile=function(f) return files[f] end,read=function(f) return files[f] end,
     write=function(f,s) files[f]=s return true end}
+package.loaded.storage={active_slot_idx=1}
 local p=C.load(1)
 for k=1,5 do
     p.pick=k
@@ -77,6 +78,29 @@ R.frontier=false
 R.pet=nil
 A.install(R)
 love.mouse={getPosition=function() return 0,0 end}
+local uniq={}
+for name,family in pairs(W.families) do
+    for i=2,6 do
+        local k=family[i]
+        if #name==1 then assert(not uniq[k],"shared field upgrade "..k) uniq[k]=true end
+    end
+end
+for name,family in pairs(W.families) do
+    if #name>1 then for i=2,6 do assert(not uniq[family[i]]) end end
+end
+files["FieldDeck-1.txt"]="001"
+local testStore={level_idx=6,level_mode=1,entities={},player_gold=200}
+testStore.entities[1]={id=1,tower={type="holder"},pos=vec(0,0)}
+R.battle=testStore
+R.pack.fieldworks.start(R,{store=testStore})
+assert(not R.field.enabled.b and not R.field.enabled.v and R.field.enabled.n)
+assert(R.pack.fieldworks.operator(R)==testStore.entities[1])
+assert(not R.pack.fieldworks.aim(R,'b') and not R.pack.fieldworks.aim(R,'v'))
+assert(not R.pack.fieldworks.place(R,'b',vec(0,0)))
+package.loaded.storage.active_slot_idx=2
+assert(R.pack.roster.load(R).b)
+package.loaded.storage.active_slot_idx=1
+files["FieldDeck-1.txt"]="111"
 local count=0
 for _,field in ipairs({"b","v","n"}) do names[#names+1]=field end
 for _,name in ipairs(names) do
@@ -126,12 +150,29 @@ for _,name in ipairs(names) do
         end
         tick(1.5)
         assert(hit==#st.damage_queue and ally.health.hp==hp)
+        if key=="cinder" or key=="brand" then
+            local q=assert(v[key])
+            if q.e then q.e.pos.x=115 end
+            tick(q.due+.05)
+            assert(not v[key] and #st.damage_queue>hit)
+            if q.e then assert(st.damage_queue[#st.damage_queue].target_id==q.e.id) end
+        elseif key=="bounty" then
+            v.bounty.e.health.dead=true
+            tick(1.75)
+            assert(R.field.b.cycle==2 and R.field.b.fire==1.75)
+        elseif key=="falcon" then assert(hit==2)
+        elseif key=="comet" then assert(hit==3)
+        elseif key=="wildfire" then assert(hit==5)
+        elseif key=="skewer" then assert(hit==4)
+        elseif key=="sanctuary" then assert(hp==81 and R.field.n.fire<=1.15)
+        elseif key=="pin" or key=="tide" or key=="kiln" then assert(hp>35 and hit>0)
+        end
         if v.e then
             e.tower.sell=true tick(2)
             e.tower.sell=false tick(3)
             assert(not next(R.shop.target.owned))
         else
-            R.field[name].p=vec(1,2) tick(2)
+            R.field[name].p=vec(1,2) tick(3.4)
             assert(R.shop.target==v and v.owned[i])
         end
         count=count+1
