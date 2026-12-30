@@ -98,30 +98,35 @@ function M.tick(R,game)
         u.notice="Новый приказ    +1" u.noticeEnd=R.time+3
     end
     if not ready(R,game) then
-        u.open=false
+        u.open=false R.shop.open=false
     elseif not u.introduced and not R.pet and not u.open and game.game_gui.mode=="IDLE" then
         u.introduced=true
         u.notice="C    Выбрать капитана"
         u.noticeEnd=R.time+6
     end
 end
-local translate={["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
+local translate={["т"]="n",["Т"]="n",["п"]="g",["П"]="g",["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
 function M.key(R,game,k,rep)
     if type(k)~="string" then return end
     k=translate[k] or k
     local gui=game.game_gui
+    if k=="g" and gui.mode=="TOWER_MENU" and not game.store.paused and not gui.gui_hud_hidden then
+        return R.pack.workshop.key(R,game,k,rep)
+    end
     if not rep and not game.store.paused and not gui.gui_hud_hidden and
        gui.mode and gui.mode:match("^POWER_") and
-       (k=="c" or (k=="t" and R.pet) or (R.field and (k=="b" or k=="v"))) then
+       (k=="c" or k=="g" or (k=="t" and R.pet) or (R.field and (k=="b" or k=="v" or k=="n"))) then
         gui.c_deselect()
     end
     if not ready(R,game) then return end
     local u,a=R.ui,R.pet
+    if R.pack.workshop.key(R,game,k,rep) then return true end
     local field=R.field
-    if field and not u.open and (k=="b" or k=="v") then
+    if field and not u.open and (k=="b" or k=="v" or k=="n") then
         if not rep then
             if gui.mode~="IDLE" then gui.c_deselect() end
-            if k=="b" and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")) then
+            if k=="n" then R.pack.fieldworks.aim(R,k)
+            elseif k=="b" and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")) then
                 local _,msg=R.pack.fieldworks.special(R,k,true)
                 u.notice=msg u.noticeEnd=R.time+1.8
             elseif love.keyboard.isDown("lshift") or love.keyboard.isDown("rshift") then
@@ -178,9 +183,10 @@ local function boxes(a,u,w,h,field)
     local function add(x,y,width,height,act) boxes[#boxes+1]={x,y,width,height,act} end
     local right=w-103
     add(right-135,4,135,42,"c")
-    if field and not u.open then
+    if not u.open then
         local left=a and right-344 or right-135
-        add(left-99,4,47,42,"b") add(left-49,4,46,42,"v")
+        if field then add(left-149,4,47,42,"n") add(left-99,4,47,42,"b") add(left-49,4,46,42,"v") end
+        add(left-(field and 199 or 49),4,47,42,"g")
     end
     if a then
         add(right-344,4,147,42,"t")
@@ -202,6 +208,7 @@ function M.press(R,game,x,y,b)
     if not ready(R,game) then return end
     local z,w,h=metrics()
     local a,u=R.pet,R.ui
+    if R.pack.workshop.press(R,game,x,y,b) then return true end
     for _,box in ipairs(boxes(a,u,w,h,R.field)) do
         local bx,by,bw,bh,act=unpack(box)
         if inside(bx,by,bw,bh,x/z,y/z) then
@@ -329,6 +336,7 @@ function M.draw(R,game)
     mx,my=mx/z,my/z
     local f,b=u.font,u.body
     g.scale(z,z)
+    if R.shop.open then return R.pack.workshop.draw(R,game,z,w,h,mx,my) end
     if not u.open and not (R.field and R.field.mode) then draw_recovery(R,game,z,w,h) end
     local right=w-103
     local hint
@@ -360,7 +368,13 @@ function M.draw(R,game)
         else
             local on=act=="t" and a.selected or act=="c" and (u.points>0 or not a)
             panel(x,y,bw,bh,on and {89,62,39} or shale,(on or hover) and gold or ochre)
-            if act=="b" or act=="v" then
+            if act=="g" then
+                text(f,"G",x+bw/2,y+9,21,gold,bw-9)
+                if hover then
+                    panel(x-35,50,268,42,shale,ochre)
+                    text(b,"Мастерская   ·   5 улучшений",x+99,60,18,ivory,247)
+                end
+            elseif act=="b" or act=="v" or act=="n" then
                 local t=R.field[act]
                 local wait=t.ready-R.time
                 local label=wait>0 and R.pack.fieldworks.seconds(wait).."с" or act:upper()
@@ -382,12 +396,17 @@ function M.draw(R,game)
                 text(f,"T   "..a.card.name,x+90,y+4,20,ivory,86)
                 shape(x+48,y+28,85,6,ink,2)
                 if a.e then g.setColor(jade) g.rectangle("fill",x+49,y+29,83*a.e.health.hp/a.e.health.hp_max,4) end
-                if hover then hint=a.card.job.."    ·    "..(a.e and floor(a.e.health.hp) or 0).." / "..a.card.hp end
+                if hover then hint="Ур. "..(a.level or 1).."   "..a.card.job.."    ·    "..(a.e and floor(a.e.health.hp) or 0).." / "..a.card.hp end
             end
         end
     end
     if not u.open then
-        if type(hint)=="table" then
+        if type(hint)=="table" and hint.key=="n" then
+            panel(right-522,50,365,142,shale,ochre)
+            text(f,hint.name,right-340,60,22,gold,330)
+            wrap(b,"Раз в 3 с лечит самого раненого на "..hint.power.." ОЗ. Каждый третий раз лечит до четырёх бойцов.",right-340,88,330,17,ivory,3)
+            text(b,hint.p and "Перенос раз в 16 с    ·    G улучшения" or "Постройка   160 монет",right-340,157,17,jade,334)
+        elseif type(hint)=="table" then
             local t=hint
             panel(right-442,50,365,t.master and t.key=="b" and 232 or 193,shale,ochre)
             text(f,t.name,right-259,59,22,gold,330)
@@ -420,11 +439,12 @@ function M.draw(R,game)
         end
         local boss=R.boss
         if boss and boss.e then
-            local bx=w<1350 and w/2-68 or w/2
+            local bx=min(w/2,w-777)
             panel(bx-123,4,246,43,shale,ochre)
             text(f,boss.name,bx,7,19,gold,224)
             g.setColor(220,64,42,255) g.rectangle("fill",bx-106,32,212*boss.e.health.hp/boss.e.health.hp_max,5)
         end
     end
 end
+M.skin={metrics=metrics,panel=panel,text=text,wrap=wrap,inside=inside,shape=shape}
 return M

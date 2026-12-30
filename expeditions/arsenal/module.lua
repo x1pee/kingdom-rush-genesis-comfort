@@ -36,6 +36,7 @@ local function classify(e)
     elseif class[t.type] then return class[t.type], t.type end
 end
 
+M.classify=classify
 -- Every path has a signature weapon, one evolution and two exclusive caps.
 local paths = {
     {"lance","bow","arrow",4.2,
@@ -254,6 +255,8 @@ end
 local function at(s,g,p,delay,action)
     g.pending={center=copyPos(p),due=s.now+delay,action=action}
 end
+M.tools={nearby=nearby,injured=injured,heal=heal,ray=ray,ring=ring,distance=distance,
+    flying=flying,blocked=blocked,weakest=weakest,stronger=stronger}
 local weapons={}
 function weapons.lance(s,g,rank)
     local origin=g.origin

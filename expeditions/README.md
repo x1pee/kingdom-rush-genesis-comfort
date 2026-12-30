@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.2.3
+# Genesis Expeditions 0.3.0
 
 A separate, optional campaign overhaul for the Windows version of Kingdom Rush Genesis **3.00.018**. The in-game additions are in Russian. This beta includes a full campaign balance pass, two new maps and seven alternative missions. No story or encounter details below.
 
 ## Install on Windows
 
-1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.2.3.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
+1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.3.0.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
 2. Launch your own copy of the game at least once, create a save slot, then close the game. Keep a backup of your saves.
 3. In PowerShell, run the following command from this directory. Substitute the folder containing the game executable.
 
@@ -24,15 +24,23 @@ To play with the progress in your regular profile, close the game and back up th
 
 ## Controls
 
+**Герои → Капитаны → Взять в отряд** equips one of five captains in an extra spot. You keep both regular heroes. Choose a specialization at level 3 and spend up to nine points across three skills. Each completed wave grants 1 XP and winning grants 2 extra XP. Every 5 XP gives a level up to 10. Resetting skills is free. If the spot is empty, C still lets you recruit for one battle.
+
+Each profile and slot number has its own progress. Back up both rotating `Captains-<slot>-0.txt` and `Captains-<slot>-1.txt` files if present. Reusing the same slot number retains its captain progress. The mod never writes captain records into the game's own save format.
+
+**G** opens the workshop for the tower under the cursor or the selected tower. Click another building or press the arrow keys to switch. Spend gold with **1–5** or the mouse. All five can coexist. Each of four base classes and three field towers has a set drawn from 16 effects. Purchases survive a tier upgrade or relocation and expire on sale or at the end of battle. Scripted buildings need an active weapon or squad. Class perks from C are separate.
+
+**N** places a third field tower for 160 gold. Moving it is free after 16 seconds.
+
 **C** opens the command panel. Choose with the mouse or the number keys. The arrow keys turn pages. **T** selects your additional unit, **R** uses its skill. Right-click a valid road to move. Hold Shift to queue more destinations. **S** cancels movement and a left click on the map clears selection. The game keeps running while the panel is open. The first perk is available immediately after selecting the captain. More points arrive every two waves. A selected ally shows its combat recovery rate in green while healing and gray when inactive. The earlier [Comfort controls](../README.md#in-battle) remain available.
 
 **B** and **V** each place a different field tower. Pick a clear spot near a build site. Left-click to confirm or right-click to cancel. Repositioning takes 12 or 14 seconds to recharge. Hold **Shift** with the corresponding key to buy its upgrade for 340 or 380 gold. Use the same combination again to trigger its special attack. **Ctrl+B** concentrates the upgraded shot on one nearby target. Both B attacks use the same charge. Hover over the buttons for details.
 
 ## Limits of this beta
 
-The two new maps use slots 3 and 6 in their own profile. They use the engine's existing field size. The additional playable units and tower variants work in battle. They do not occupy new collection slots. The campaign alterations target campaign mode. The game’s own hero and tower unlocks still apply.
+The two new maps use slots 3 and 6 in their own profile. They use the engine's existing field size. The captain tab uses a separate roster in the hero room. Field towers are deployed during combat. The campaign alterations target campaign mode. The game’s own hero and tower unlocks still apply.
 
-The campaign has 18 main stages and 6 additional stages. The two new stages and seven mission variants are separate. See [the technical report](analysis/verification.md) for what was tested. The earlier balance workbook contains spoilers and estimates for the 0.2.0 baseline. It does not account for the field towers. Results of scripted battles are not player win rates.
+The campaign has 18 main stages and 6 additional stages. The two new stages and seven mission variants are separate. See the [0.3.0 test results](analysis/verification-030.md) and [earlier campaign report](analysis/verification.md). The earlier balance workbook contains spoilers and estimates for the 0.2.0 baseline. It does not account for the field towers. Results of scripted battles are not player win rates.
 
 ## Removal
 
@@ -47,12 +55,13 @@ The package includes the prebuilt Lua file. For a fresh build, run `python -B bu
 python -B -X utf8 heroes/report.py "<game directory>"
 python -B -X utf8 heroes/levels.py "<game directory>"
 python -B -X utf8 arsenal/test_contracts.py "<game directory>"
+python -B -X utf8 tests/workshop.py "<game directory>"
 ```
 
-The optional Windows harness in `qa.py` uses a temporary identity, a private desktop and muted audio. Set `GENESIS_DIR` to the game directory. The input probes use 3440 × 1440, the stock keyboard layout and the Comfort profile settings. For a basic control check run `python -B -X utf8 qa.py fieldRelease tests/field 3 135000 3` with the matching starting economy. Logs and screenshots are local. Never publish saved games or profile configuration.
+The optional Windows harness in `qa.py` uses a temporary identity, a private desktop and muted audio. Set `GENESIS_DIR` to the game directory. The input probes use 3440 × 1440, the stock keyboard layout and the Comfort profile settings. The workshop test uses simulated combatants to trigger every purchase individually across 44 building identifiers and three field towers. Run `python -B -X utf8 qa.py room tests/room menu 110000 3` for the hero room with slot 1 in use. Run `python -B -X utf8 qa.py academy tests/academy 5 120000 3` for auto-deployment, gold spending, field healing, tier retention and wave XP. These two checks seed test XP and the second also supplies test gold. The separate campaign probe checks victory XP without those fixtures. Logs and screenshots are local. Never publish saved games or profile configuration.
 
 This independent mod requires a copy of the game. No game executable, original game archive, ripped artwork or audio is included. The two new background paintings were generated with OpenAI image tools. Roads, character animation and combat effects are drawn at runtime.
-Version 0.2.3 uses Comfort 1.1.2 video behavior. The previous technical report covers Expeditions 0.2.1.
+Version 0.3.0 uses Comfort 1.1.2 video behavior. The previous technical report covers Expeditions 0.2.1.
 
 
 ### Control and recovery checks in 0.2.3

@@ -265,6 +265,12 @@ local function play(game,R,d)
         log("record",table.concat(items,","))
     end
     local valid=type(record)=="table" and record.victory and record.level_difficulty==d and record.level_idx==stage and st.lives>0 and not next(R.failed)
+    if valid and R.pack.career and R.pet then
+        local p=R.pack.career.load(R.career.profile.slot)
+        local xp=p[R.pet.index].xp
+        log("career",xp,R.career.finished)
+        assert(R.career.finished and xp>=math.min(45,st.wave_group_total+2),"missing wave or victory XP")
+    end
     if id:match("unlock") and valid then confirmed=stage end
     log("RESULT",stage,d,st.wave_group_number,st.wave_group_total,st.lives,valid and "WIN" or st.lives<=0 and "LOSS" or "CHECK",st.waves_finished,#saved.levels,math.floor(st.tick_ts),math.floor((love.timer.getTime()-t0)*100)/100)
 end

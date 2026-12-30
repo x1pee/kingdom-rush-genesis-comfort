@@ -34,6 +34,7 @@ local contracts={
         {"Второй нож","blade","От раненой цели обычный нож рикошетит в соседа на 12 чистого урона."},
         {"Трофейная кровь","skull","При гибели отмеченной цели Сойка лечит на 42 самого раненого союзника рядом."}}
 }
+M.contracts=contracts
 function M.offers(R,game)
     local a=R.pet
     if not a or a.contract or R.battle.wave_group_number<3 then return {} end
@@ -121,7 +122,7 @@ local function spawn(R,game)
     e.reinforcement.ts=R.time e.reinforcement.fade=false
     e.ui.can_select=false e.ui.can_click=false
     e.health.hp=c.hp e.health.hp_max=c.hp e.health.armor=c.armor
-    e.motion.max_speed=c.speed e.level=1
+    e.motion.max_speed=c.speed e.level=a.level or 1
     e.expedition_role=c.key
     local melee=e.melee.attacks[1]
     melee.damage_min=c.lo melee.damage_max=c.hi
@@ -147,6 +148,7 @@ function M.hire(R,game,k)
     end
     if not spot then return false end
     R.pet={card=M.roster[k],origin=point(spot),ready=0,shots=0,selected=true}
+    if R.pack and R.pack.career then R.pack.career.apply(R,k) end
     spawn(R,game)
     return true
 end
@@ -263,6 +265,10 @@ function M.cast(R)
         end
     end
     a.strike=R.time e.expedition_strike=R.time a.ready=R.time+c.cd
+    if (a.medic or 0)>0 then
+        local patients=targets(R,e.pos,165,true,true,true)
+        for i=1,min(#patients,a.medic) do heal(patients[i],24) fx(R,"fern",e.pos,patients[i].pos) end
+    end
     R.log("cast "..key)
     return true
 end
@@ -350,6 +356,11 @@ local function captain(R,game,a)
     if a.next<=R.time then
         if not (e.unit and e.unit.is_stunned) and passive(R,a) then
             a.strike=R.time e.expedition_strike=R.time a.next=R.time+a.card.delay
+            a.combo=(a.combo or 0)+1
+            if (a.echo or 0)>0 and a.combo>=7-a.echo then
+                a.combo=0 passive(R,a)
+            end
+            if (a.focus or 0)>0 and a.ready>R.time then a.ready=max(R.time,a.ready-a.focus*.25) end
         else a.next=R.time+.18 end
     end
 end

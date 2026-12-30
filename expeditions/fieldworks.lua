@@ -1,4 +1,4 @@
--- Two relocatable, mutually supporting field emplacements. Neither replaces a native tower.
+-- Three relocatable field emplacements with no change to native tower slots.
 local M={}
 local E=require("entity_db")
 local P=require("path_db")
@@ -26,6 +26,7 @@ function M.start(R,game)
     if st.level_mode~=GAME_MODE_CAMPAIGN or not level or level<1 or level>24 then return end
     local force=({9,14,16,19,24,28,30,31,34,36,39,41,44,47,50,53,56,60,55,59,61,64,67,70})[level]
     R.field={when=0,mode=nil,
+        n={name="Родник",key="n",power=14+floor(force*.25),r=168,period=3,delay=16,ready=0,cycle=0,price=160},
         b={name="Дозорная башня",key="b",power=force,r=220,period=1.05,delay=12,ready=0,cycle=0},
         v={name="Огненный маяк",key="v",power=floor(force*1.65),r=197,period=1.85,delay=14,ready=0,cycle=0}}
 end
@@ -33,8 +34,11 @@ local function valid(R,key,p)
     if not R.field or not R.field[key] or not p or not p.x then return false end
     local old=R.field[key]
     if old.ready>R.time then return false end
-    local other=key=="b" and R.field.v or R.field.b
-    if other.p and range(other.p,p)<52^2 then return false end
+    if not old.p and (old.price or 0)>(R.battle.player_gold or 0) then return false end
+    for _,k in ipairs({"b","v","n"}) do
+        local other=R.field[k]
+        if k~=key and other.p and range(other.p,p)<52^2 then return false end
+    end
     local near=false
     for _,e in pairs(R.battle.entities) do
         if e.tower and e.pos then
@@ -46,8 +50,9 @@ local function valid(R,key,p)
     return near
 end
 function M.place(R,key,p)
-    if not valid(R,key,p) then return false end
+    if R.battle.paused or R.battle.game_outcome or not valid(R,key,p) then return false end
     local t=R.field[key]
+    if not t.p and t.price then R.battle.player_gold=R.battle.player_gold-t.price end
     t.p={x=p.x,y=p.y}
     t.ready=R.time+t.delay t.fire=R.time+1.35
     t.cycle=0 t.born=R.time t.targets=nil t.angle=0 t.shots=t.shots or 0
@@ -61,6 +66,7 @@ local function operator(R)
         if e.hero and not e.enemy and e.health and not e.health.dead and e.health.hp>0 then return e end
     end
 end
+M.operator=operator
 -- Explicit second use after the purchase. Preserve the charge on an empty field.
 function M.seconds(left)
     -- Avoid showing a phantom extra second immediately after the cast.
@@ -136,15 +142,44 @@ function M.aim(R,key)
     local field=R.field
     if not field or not field[key] then return false end
     if field[key].ready>R.time then return true end
+    if key=="n" and not field.n.p and (R.battle.player_gold or 0)<field.n.price then
+        R.ui.notice="Нужно монет  "..field.n.price R.ui.noticeEnd=R.time+1.6
+        field.mode=nil return true
+    end
     if field.mode==key then field.mode=nil else field.mode=key end
     if R.pet then R.pet.selected=false end
     return true
+end
+local function spring(R,t)
+    if not t.p or R.time<t.fire then return end
+    t.fire=R.time+.25
+    local wounded={}
+    for _,e in pairs(R.battle.entities) do
+        local h=e.health
+        if not e.enemy and h and e.pos and h.hp>0 and h.hp<h.hp_max and not h.dead and
+            not e.pending_removal and R.heroes.is_ally(e) and range(e.pos,t.p)<=t.r^2 then
+            wounded[#wounded+1]=e
+        end
+    end
+    if not wounded[1] then return end
+    table.sort(wounded,function(a,b)
+        local m=a.health.hp/a.health.hp_max-b.health.hp/b.health.hp_max
+        return m<0 or (m==0 and a.id<b.id)
+    end)
+    t.cycle=t.cycle%3+1 t.shots=t.shots+1 t.fired=R.time t.targets={}
+    t.fire=R.time+t.period
+    for j=1,min(#wounded,t.cycle==3 and 4 or 1) do
+        local e=wounded[j]
+        e.health.hp=min(e.health.hp_max,e.health.hp+t.power)
+        t.targets[j]={x=e.pos.x,y=e.pos.y}
+    end
 end
 function M.tick(R,game,dt)
     local s=R.field
     if not s or dt<=0 or R.time<s.when then return end
     s.when=R.time+.085
     if game.game_gui.mode~="IDLE" then s.mode=nil end
+    spring(R,s.n)
     if not s.b.p and not s.v.p then return end
     local source=operator(R)
     if not source then return end
@@ -243,7 +278,16 @@ local function post(t,tm)
     if t.master then
         block(glow,-4,-10,0,-15,4,-10,0,-5)
     end
-    if t.key=="b" then
+    if t.key=="n" then
+        local leaf={78,183,116}
+        local v=math.sin(tm*3)*2-r*4
+        block(leaf,-5,-22,-17,-32,-9,-31,0,-24,8,-31,17,-32,7,-22)
+        block(gold,-13,-22,-8,-17,9,-17,13,-22)
+        block({80,227,208},0,-45+v,7,-32+v,5,-27+v,0,-25+v,-6,-29+v,-6,-34+v)
+        line(glow,2,-1,-38+v,-3,-33+v)
+        line(leaf,2.4,-12,-11,-6,-11)
+        line(leaf,2.4,-9,-14,-9,-8)
+    elseif t.key=="b" then
         g.translate(0,-21) g.rotate(t.angle)
         g.translate(-r*4,0)
         line(ink,6,-12,0,18,0) line(timber,3,-11,0,18,0)
@@ -268,7 +312,7 @@ function M.draw(R,game)
     local gui=game.game_gui
     local zoom=game.camera.zoom*game.game_scale
     g.push("all") g.setLineJoin("bevel")
-    for _,t in ipairs({s.b,s.v}) do
+    for _,t in ipairs({s.b,s.v,s.n}) do
         if t.p then
             local x,y=gui:g2s(t.p)
             g.push() g.translate(x,y) g.scale(zoom) post(t,R.time) g.pop()
@@ -298,7 +342,7 @@ function M.draw(R,game)
                 local f=elapsed/.3
                 for _,p in ipairs(t.targets) do
                     local a,b=gui:g2s(p)
-                    local c=t.key=="b" and {255,233,163,193*(1-f)} or {255,145,27,222*(1-f)}
+                    local c=t.key=="n" and {105,255,194,225*(1-f)} or t.key=="b" and {255,233,163,193*(1-f)} or {255,145,27,222*(1-f)}
                     line(c,zoom*2,x,y-22*zoom,a,b-12*zoom)
                     if t.key=="v" then
                         g.setColor(c) g.ellipse("line",a,b,zoom*f*79,zoom*f*60)

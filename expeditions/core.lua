@@ -1,4 +1,4 @@
-local R={pack={},failed={},version="0.2.3"}
+local R={pack={},failed={},version="0.3.0"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil
@@ -12,7 +12,7 @@ local function call(name,fn,...)
     R.log(name.." ERROR "..tostring(res))
 end
 -- @MODULES@
-local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","ui"}
+local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","career","workshop","ui"}
 local function setup(game)
     R.game=game
     for _,k in ipairs(parts) do

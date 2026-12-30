@@ -1520,7 +1520,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.2.3"}
+local R={pack={},failed={},version="0.3.0"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil
@@ -2995,6 +2995,7 @@ local function classify(e)
     elseif class[t.type] then return class[t.type], t.type end
 end
 
+M.classify=classify
 -- Every path has a signature weapon, one evolution and two exclusive caps.
 local paths = {
     {"lance","bow","arrow",4.2,
@@ -3213,6 +3214,8 @@ end
 local function at(s,g,p,delay,action)
     g.pending={center=copyPos(p),due=s.now+delay,action=action}
 end
+M.tools={nearby=nearby,injured=injured,heal=heal,ray=ray,ring=ring,distance=distance,
+    flying=flying,blocked=blocked,weakest=weakest,stronger=stronger}
 local weapons={}
 function weapons.lance(s,g,rank)
     local origin=g.origin
@@ -3832,6 +3835,7 @@ local contracts={
         {"Второй нож","blade","От раненой цели обычный нож рикошетит в соседа на 12 чистого урона."},
         {"Трофейная кровь","skull","При гибели отмеченной цели Сойка лечит на 42 самого раненого союзника рядом."}}
 }
+M.contracts=contracts
 function M.offers(R,game)
     local a=R.pet
     if not a or a.contract or R.battle.wave_group_number<3 then return {} end
@@ -3919,7 +3923,7 @@ local function spawn(R,game)
     e.reinforcement.ts=R.time e.reinforcement.fade=false
     e.ui.can_select=false e.ui.can_click=false
     e.health.hp=c.hp e.health.hp_max=c.hp e.health.armor=c.armor
-    e.motion.max_speed=c.speed e.level=1
+    e.motion.max_speed=c.speed e.level=a.level or 1
     e.expedition_role=c.key
     local melee=e.melee.attacks[1]
     melee.damage_min=c.lo melee.damage_max=c.hi
@@ -3945,6 +3949,7 @@ function M.hire(R,game,k)
     end
     if not spot then return false end
     R.pet={card=M.roster[k],origin=point(spot),ready=0,shots=0,selected=true}
+    if R.pack and R.pack.career then R.pack.career.apply(R,k) end
     spawn(R,game)
     return true
 end
@@ -4061,6 +4066,10 @@ function M.cast(R)
         end
     end
     a.strike=R.time e.expedition_strike=R.time a.ready=R.time+c.cd
+    if (a.medic or 0)>0 then
+        local patients=targets(R,e.pos,165,true,true,true)
+        for i=1,min(#patients,a.medic) do heal(patients[i],24) fx(R,"fern",e.pos,patients[i].pos) end
+    end
     R.log("cast "..key)
     return true
 end
@@ -4148,6 +4157,11 @@ local function captain(R,game,a)
     if a.next<=R.time then
         if not (e.unit and e.unit.is_stunned) and passive(R,a) then
             a.strike=R.time e.expedition_strike=R.time a.next=R.time+a.card.delay
+            a.combo=(a.combo or 0)+1
+            if (a.echo or 0)>0 and a.combo>=7-a.echo then
+                a.combo=0 passive(R,a)
+            end
+            if (a.focus or 0)>0 and a.ready>R.time then a.ready=max(R.time,a.ready-a.focus*.25) end
         else a.next=R.time+.18 end
     end
 end
@@ -4287,7 +4301,7 @@ return M
 end)()
 
 R.pack.fieldworks=(function()
--- Two relocatable, mutually supporting field emplacements. Neither replaces a native tower.
+-- Three relocatable field emplacements with no change to native tower slots.
 local M={}
 local E=require("entity_db")
 local P=require("path_db")
@@ -4315,6 +4329,7 @@ function M.start(R,game)
     if st.level_mode~=GAME_MODE_CAMPAIGN or not level or level<1 or level>24 then return end
     local force=({9,14,16,19,24,28,30,31,34,36,39,41,44,47,50,53,56,60,55,59,61,64,67,70})[level]
     R.field={when=0,mode=nil,
+        n={name="Родник",key="n",power=14+floor(force*.25),r=168,period=3,delay=16,ready=0,cycle=0,price=160},
         b={name="Дозорная башня",key="b",power=force,r=220,period=1.05,delay=12,ready=0,cycle=0},
         v={name="Огненный маяк",key="v",power=floor(force*1.65),r=197,period=1.85,delay=14,ready=0,cycle=0}}
 end
@@ -4322,8 +4337,11 @@ local function valid(R,key,p)
     if not R.field or not R.field[key] or not p or not p.x then return false end
     local old=R.field[key]
     if old.ready>R.time then return false end
-    local other=key=="b" and R.field.v or R.field.b
-    if other.p and range(other.p,p)<52^2 then return false end
+    if not old.p and (old.price or 0)>(R.battle.player_gold or 0) then return false end
+    for _,k in ipairs({"b","v","n"}) do
+        local other=R.field[k]
+        if k~=key and other.p and range(other.p,p)<52^2 then return false end
+    end
     local near=false
     for _,e in pairs(R.battle.entities) do
         if e.tower and e.pos then
@@ -4335,8 +4353,9 @@ local function valid(R,key,p)
     return near
 end
 function M.place(R,key,p)
-    if not valid(R,key,p) then return false end
+    if R.battle.paused or R.battle.game_outcome or not valid(R,key,p) then return false end
     local t=R.field[key]
+    if not t.p and t.price then R.battle.player_gold=R.battle.player_gold-t.price end
     t.p={x=p.x,y=p.y}
     t.ready=R.time+t.delay t.fire=R.time+1.35
     t.cycle=0 t.born=R.time t.targets=nil t.angle=0 t.shots=t.shots or 0
@@ -4350,6 +4369,7 @@ local function operator(R)
         if e.hero and not e.enemy and e.health and not e.health.dead and e.health.hp>0 then return e end
     end
 end
+M.operator=operator
 -- Explicit second use after the purchase. Preserve the charge on an empty field.
 function M.seconds(left)
     -- Avoid showing a phantom extra second immediately after the cast.
@@ -4425,15 +4445,44 @@ function M.aim(R,key)
     local field=R.field
     if not field or not field[key] then return false end
     if field[key].ready>R.time then return true end
+    if key=="n" and not field.n.p and (R.battle.player_gold or 0)<field.n.price then
+        R.ui.notice="Нужно монет  "..field.n.price R.ui.noticeEnd=R.time+1.6
+        field.mode=nil return true
+    end
     if field.mode==key then field.mode=nil else field.mode=key end
     if R.pet then R.pet.selected=false end
     return true
+end
+local function spring(R,t)
+    if not t.p or R.time<t.fire then return end
+    t.fire=R.time+.25
+    local wounded={}
+    for _,e in pairs(R.battle.entities) do
+        local h=e.health
+        if not e.enemy and h and e.pos and h.hp>0 and h.hp<h.hp_max and not h.dead and
+            not e.pending_removal and R.heroes.is_ally(e) and range(e.pos,t.p)<=t.r^2 then
+            wounded[#wounded+1]=e
+        end
+    end
+    if not wounded[1] then return end
+    table.sort(wounded,function(a,b)
+        local m=a.health.hp/a.health.hp_max-b.health.hp/b.health.hp_max
+        return m<0 or (m==0 and a.id<b.id)
+    end)
+    t.cycle=t.cycle%3+1 t.shots=t.shots+1 t.fired=R.time t.targets={}
+    t.fire=R.time+t.period
+    for j=1,min(#wounded,t.cycle==3 and 4 or 1) do
+        local e=wounded[j]
+        e.health.hp=min(e.health.hp_max,e.health.hp+t.power)
+        t.targets[j]={x=e.pos.x,y=e.pos.y}
+    end
 end
 function M.tick(R,game,dt)
     local s=R.field
     if not s or dt<=0 or R.time<s.when then return end
     s.when=R.time+.085
     if game.game_gui.mode~="IDLE" then s.mode=nil end
+    spring(R,s.n)
     if not s.b.p and not s.v.p then return end
     local source=operator(R)
     if not source then return end
@@ -4532,7 +4581,16 @@ local function post(t,tm)
     if t.master then
         block(glow,-4,-10,0,-15,4,-10,0,-5)
     end
-    if t.key=="b" then
+    if t.key=="n" then
+        local leaf={78,183,116}
+        local v=math.sin(tm*3)*2-r*4
+        block(leaf,-5,-22,-17,-32,-9,-31,0,-24,8,-31,17,-32,7,-22)
+        block(gold,-13,-22,-8,-17,9,-17,13,-22)
+        block({80,227,208},0,-45+v,7,-32+v,5,-27+v,0,-25+v,-6,-29+v,-6,-34+v)
+        line(glow,2,-1,-38+v,-3,-33+v)
+        line(leaf,2.4,-12,-11,-6,-11)
+        line(leaf,2.4,-9,-14,-9,-8)
+    elseif t.key=="b" then
         g.translate(0,-21) g.rotate(t.angle)
         g.translate(-r*4,0)
         line(ink,6,-12,0,18,0) line(timber,3,-11,0,18,0)
@@ -4557,7 +4615,7 @@ function M.draw(R,game)
     local gui=game.game_gui
     local zoom=game.camera.zoom*game.game_scale
     g.push("all") g.setLineJoin("bevel")
-    for _,t in ipairs({s.b,s.v}) do
+    for _,t in ipairs({s.b,s.v,s.n}) do
         if t.p then
             local x,y=gui:g2s(t.p)
             g.push() g.translate(x,y) g.scale(zoom) post(t,R.time) g.pop()
@@ -4587,7 +4645,7 @@ function M.draw(R,game)
                 local f=elapsed/.3
                 for _,p in ipairs(t.targets) do
                     local a,b=gui:g2s(p)
-                    local c=t.key=="b" and {255,233,163,193*(1-f)} or {255,145,27,222*(1-f)}
+                    local c=t.key=="n" and {105,255,194,225*(1-f)} or t.key=="b" and {255,233,163,193*(1-f)} or {255,145,27,222*(1-f)}
                     line(c,zoom*2,x,y-22*zoom,a,b-12*zoom)
                     if t.key=="v" then
                         g.setColor(c) g.ellipse("line",a,b,zoom*f*79,zoom*f*60)
@@ -4986,30 +5044,35 @@ function M.tick(R,game)
         u.notice="Новый приказ    +1" u.noticeEnd=R.time+3
     end
     if not ready(R,game) then
-        u.open=false
+        u.open=false R.shop.open=false
     elseif not u.introduced and not R.pet and not u.open and game.game_gui.mode=="IDLE" then
         u.introduced=true
         u.notice="C    Выбрать капитана"
         u.noticeEnd=R.time+6
     end
 end
-local translate={["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
+local translate={["т"]="n",["Т"]="n",["п"]="g",["П"]="g",["и"]="b",["И"]="b",["м"]="v",["М"]="v",["с"]="c",["С"]="c",["е"]="t",["Е"]="t",["к"]="r",["К"]="r",["ы"]="s",["Ы"]="s"}
 function M.key(R,game,k,rep)
     if type(k)~="string" then return end
     k=translate[k] or k
     local gui=game.game_gui
+    if k=="g" and gui.mode=="TOWER_MENU" and not game.store.paused and not gui.gui_hud_hidden then
+        return R.pack.workshop.key(R,game,k,rep)
+    end
     if not rep and not game.store.paused and not gui.gui_hud_hidden and
        gui.mode and gui.mode:match("^POWER_") and
-       (k=="c" or (k=="t" and R.pet) or (R.field and (k=="b" or k=="v"))) then
+       (k=="c" or k=="g" or (k=="t" and R.pet) or (R.field and (k=="b" or k=="v" or k=="n"))) then
         gui.c_deselect()
     end
     if not ready(R,game) then return end
     local u,a=R.ui,R.pet
+    if R.pack.workshop.key(R,game,k,rep) then return true end
     local field=R.field
-    if field and not u.open and (k=="b" or k=="v") then
+    if field and not u.open and (k=="b" or k=="v" or k=="n") then
         if not rep then
             if gui.mode~="IDLE" then gui.c_deselect() end
-            if k=="b" and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")) then
+            if k=="n" then R.pack.fieldworks.aim(R,k)
+            elseif k=="b" and (love.keyboard.isDown("lctrl") or love.keyboard.isDown("rctrl")) then
                 local _,msg=R.pack.fieldworks.special(R,k,true)
                 u.notice=msg u.noticeEnd=R.time+1.8
             elseif love.keyboard.isDown("lshift") or love.keyboard.isDown("rshift") then
@@ -5066,9 +5129,10 @@ local function boxes(a,u,w,h,field)
     local function add(x,y,width,height,act) boxes[#boxes+1]={x,y,width,height,act} end
     local right=w-103
     add(right-135,4,135,42,"c")
-    if field and not u.open then
+    if not u.open then
         local left=a and right-344 or right-135
-        add(left-99,4,47,42,"b") add(left-49,4,46,42,"v")
+        if field then add(left-149,4,47,42,"n") add(left-99,4,47,42,"b") add(left-49,4,46,42,"v") end
+        add(left-(field and 199 or 49),4,47,42,"g")
     end
     if a then
         add(right-344,4,147,42,"t")
@@ -5090,6 +5154,7 @@ function M.press(R,game,x,y,b)
     if not ready(R,game) then return end
     local z,w,h=metrics()
     local a,u=R.pet,R.ui
+    if R.pack.workshop.press(R,game,x,y,b) then return true end
     for _,box in ipairs(boxes(a,u,w,h,R.field)) do
         local bx,by,bw,bh,act=unpack(box)
         if inside(bx,by,bw,bh,x/z,y/z) then
@@ -5217,6 +5282,7 @@ function M.draw(R,game)
     mx,my=mx/z,my/z
     local f,b=u.font,u.body
     g.scale(z,z)
+    if R.shop.open then return R.pack.workshop.draw(R,game,z,w,h,mx,my) end
     if not u.open and not (R.field and R.field.mode) then draw_recovery(R,game,z,w,h) end
     local right=w-103
     local hint
@@ -5248,7 +5314,13 @@ function M.draw(R,game)
         else
             local on=act=="t" and a.selected or act=="c" and (u.points>0 or not a)
             panel(x,y,bw,bh,on and {89,62,39} or shale,(on or hover) and gold or ochre)
-            if act=="b" or act=="v" then
+            if act=="g" then
+                text(f,"G",x+bw/2,y+9,21,gold,bw-9)
+                if hover then
+                    panel(x-35,50,268,42,shale,ochre)
+                    text(b,"Мастерская   ·   5 улучшений",x+99,60,18,ivory,247)
+                end
+            elseif act=="b" or act=="v" or act=="n" then
                 local t=R.field[act]
                 local wait=t.ready-R.time
                 local label=wait>0 and R.pack.fieldworks.seconds(wait).."с" or act:upper()
@@ -5270,12 +5342,17 @@ function M.draw(R,game)
                 text(f,"T   "..a.card.name,x+90,y+4,20,ivory,86)
                 shape(x+48,y+28,85,6,ink,2)
                 if a.e then g.setColor(jade) g.rectangle("fill",x+49,y+29,83*a.e.health.hp/a.e.health.hp_max,4) end
-                if hover then hint=a.card.job.."    ·    "..(a.e and floor(a.e.health.hp) or 0).." / "..a.card.hp end
+                if hover then hint="Ур. "..(a.level or 1).."   "..a.card.job.."    ·    "..(a.e and floor(a.e.health.hp) or 0).." / "..a.card.hp end
             end
         end
     end
     if not u.open then
-        if type(hint)=="table" then
+        if type(hint)=="table" and hint.key=="n" then
+            panel(right-522,50,365,142,shale,ochre)
+            text(f,hint.name,right-340,60,22,gold,330)
+            wrap(b,"Раз в 3 с лечит самого раненого на "..hint.power.." ОЗ. Каждый третий раз лечит до четырёх бойцов.",right-340,88,330,17,ivory,3)
+            text(b,hint.p and "Перенос раз в 16 с    ·    G улучшения" or "Постройка   160 монет",right-340,157,17,jade,334)
+        elseif type(hint)=="table" then
             local t=hint
             panel(right-442,50,365,t.master and t.key=="b" and 232 or 193,shale,ochre)
             text(f,t.name,right-259,59,22,gold,330)
@@ -5308,18 +5385,603 @@ function M.draw(R,game)
         end
         local boss=R.boss
         if boss and boss.e then
-            local bx=w<1350 and w/2-68 or w/2
+            local bx=min(w/2,w-777)
             panel(bx-123,4,246,43,shale,ochre)
             text(f,boss.name,bx,7,19,gold,224)
             g.setColor(220,64,42,255) g.rectangle("fill",bx-106,32,212*boss.e.health.hp/boss.e.health.hp_max,5)
         end
     end
 end
+M.skin={metrics=metrics,panel=panel,text=text,wrap=wrap,inside=inside,shape=shape}
 return M
 
 end)()
 
-local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","ui"}
+R.pack.career=(function()
+-- Account for each captain separately. No writes to the game's slot format.
+local M={}
+local g=love.graphics
+local min,max,floor=math.min,math.max,math.floor
+local function slot()
+    local i=tonumber(require("storage").active_slot_idx) or tonumber(main.params.slot)
+    return i and i>=1 and i<=99 and i%1==0 and i or nil
+end
+local function file(i,seq) return "Captains-"..i.."-"..(seq%2)..".txt" end
+local function level(h) return 1+floor(h.xp/5) end
+local function free(h) return level(h)-1-h[1]-h[2]-h[3] end
+local function decode(raw,i)
+    if not raw or #raw>512 then return end
+    local seq,k,body=raw:match("^C1 (%d+) ([0-5])\n(.*)end\n$")
+    if not body or #seq>10 then return end
+    local p={slot=i,seq=tonumber(seq),pick=tonumber(k)}
+    for row in body:gmatch("([^\n]+)\n") do
+        local x,a,b,c,d=row:match("^(%d+) ([0-3]) ([0-3]) ([0-3]) ([0-2])$")
+        if not x or tonumber(x)>45 then return end
+        local h={tonumber(a),tonumber(b),tonumber(c),xp=tonumber(x),path=tonumber(d)}
+        if free(h)<0 or h.path>0 and level(h)<3 then return end
+        p[#p+1]=h
+    end
+    if #p==5 then return p end
+end
+function M.load(i)
+    local p={slot=i,seq=0,pick=0}
+    for k=1,5 do p[k]={0,0,0,xp=0,path=0} end
+    if i then
+        for n=0,1 do
+            local f=file(i,n)
+            if love.filesystem.isFile(f) then
+                local prev=decode(love.filesystem.read(f),i)
+                if prev and prev.seq>p.seq then p=prev end
+            end
+        end
+    end
+    return p
+end
+function M.save(p)
+    if not p.slot then return false end
+    local seq=p.seq+1
+    local data={"C1 "..seq.." "..p.pick}
+    for _,h in ipairs(p) do data[#data+1]=table.concat({h.xp,h[1],h[2],h[3],h.path}," ") end
+    local s=table.concat(data,"\n").."\nend\n"
+    local f=file(p.slot,seq)
+    if not decode(s,p.slot) or not love.filesystem.write(f,s) or love.filesystem.read(f)~=s then return false end
+    p.seq=seq
+    return true
+end
+function M.apply(R,k)
+    local a=R.pet
+    local h=R.career.profile[k]
+    a.index=k a.level=level(h)
+    a.echo,a.medic,a.focus=h[1],h[2],h[3]
+    if h.path>0 then a.contract=h.path end
+    if a.e then a.e.level=a.level end
+end
+function M.start(R,game)
+    R.career={profile=M.load(slot()),paid=max(0,(game.store.wave_group_number or 0)-1)}
+end
+function M.reward(R,st)
+    local c=R.career
+    local a=R.pet
+    if not c or st~=R.battle or c.finished then return end
+    local win=type(st.game_outcome)=="table" and st.game_outcome.victory
+    local paid=win and (st.wave_group_total or st.wave_group_number or 0)+2 or max(0,(st.wave_group_number or 0)-1)
+    if win then c.finished=true end
+    if paid<=c.paid then return end
+    local gain=paid-c.paid
+    c.paid=paid
+    if not a or not a.index then return end
+    local h=c.profile[a.index]
+    if h.xp>=45 then return end
+    local old=level(h)
+    h.xp=min(45,h.xp+gain)
+    M.apply(R,a.index)
+    local ok=M.save(c.profile)
+    if R.ui and (not ok or level(h)>old) then
+        R.ui.notice=ok and a.card.name.."    Ур. "..level(h).."   +1 очко" or "Опыт не сохранён"
+        R.ui.noticeEnd=R.time+4
+    end
+end
+function M.tick(R,game)
+    local c=R.career
+    if c.profile.slot==nil and slot() then c.profile=M.load(slot()) end
+    if not R.pet and c.profile.pick>0 and not game.store.game_outcome and R.time>=(c.retry or 0) then
+        c.retry=R.time+.25
+        if R.pack.company.hire(R,game,c.profile.pick) then
+            R.pet.selected=false
+            R.ui.introduced=true
+        end
+    end
+    M.reward(R,game.store)
+end
+
+local brass={238,182,71}
+local gold={255,220,133}
+local cream={255,245,219}
+local slate={64,61,79}
+local wood={61,43,32}
+local dark={37,28,21}
+local green={161,246,132}
+local moss={53,94,58}
+local function action(v,k)
+    local p,i=v.p,v.i
+    local h=p[i]
+    if k=="tab" then v.open=not v.open v.err=nil return end
+    if k<0 then v.i=-k return end
+    if k==0 then p.pick=p.pick==i and 0 or i
+    elseif k==6 then h[1],h[2],h[3],h.path=0,0,0,0
+    elseif k<=3 and h[k]<3 and free(h)>0 then h[k]=h[k]+1
+    elseif (k==4 or k==5) and level(h)>=3 then h.path=k-3
+    else return end
+    if not M.save(p) then v.p=M.load(p.slot) v.err=true else v.err=nil end
+end
+local function draw(R,v)
+    local s=R.pack.ui.skin
+    local z,w,h=s.metrics()
+    local x,y=(w-870)/2,(h-600)/2
+    local mx,my=love.mouse.getPosition()
+    mx,my=mx/z,my/z
+    local panel,text,wrap=s.panel,s.text,s.wrap
+    local f,b=v.font,v.body
+    local p,i=v.p,v.i
+    local a=p[i]
+    local list=R.pack.company.roster
+    local card=list[i]
+    v.boxes={}
+    local function box(id,l,t,bw,bh,color,on)
+        local hot=s.inside(l,t,bw,bh,mx,my)
+        v.boxes[#v.boxes+1]={l*z,t*z,bw*z,bh*z,id}
+        panel(l,t,bw,bh,color,hot and cream or on and brass or {130,118,110})
+    end
+    g.scale(z,z)
+    if not v.open then
+        local l=w/2+363
+        local t=h/2-239
+        box("tab",l,t,181,70,wood,true)
+        local picked=p.pick>0 and list[p.pick]
+        R.pack.art.actor((picked or card).key,l+31,t+54,1.25,1,love.timer.getTime(),false,0)
+        text(f,"Капитаны",l+110,t+11,23,gold,116)
+        text(b,picked and picked.name.."   ·   "..level(p[p.pick]) or "Выбрать",l+110,t+38,17,picked and green or cream,114)
+        return
+    end
+    g.setColor(12,9,13,170) g.rectangle("fill",0,0,w,h)
+    panel(x,y,870,600,wood,{164,162,183})
+    panel(x+7,y+6,856,56,slate,{167,161,182})
+    text(f,"Капитаны",x+435,y+15,32,cream,484)
+    box("tab",x+22,y+13,128,40,wood)
+    text(f,"‹  Герои",x+86,y+20,21,cream,108)
+    for k,c in ipairs(list) do
+        local l=x+19+(k-1)*167
+        box(-k,l,y+75,163,86,k==i and {95,65,41} or dark,k==i)
+        R.pack.art.actor(c.key,l+36,y+139,1.52,1,love.timer.getTime(),false,0)
+        text(f,c.name,l+107,y+89,23,k==i and gold or cream,89)
+        text(b,"Ур. "..level(p[k]),l+107,y+116,17,cream,89)
+        if p.pick==k then text(b,"В отряде",l+107,y+135,15,green,89) end
+    end
+    panel(x+19,y+175,282,350,dark)
+    text(f,card.job,x+160,y+190,24,gold,252)
+    R.pack.art.actor(card.key,x+160,y+343,3.55,1,love.timer.getTime(),false,0)
+    text(b,level(a)==10 and "Уровень 10" or "Уровень "..level(a).."     Опыт "..(a.xp%5).." / 5",x+160,y+353,19,cream,250)
+    for j=1,5 do
+        s.shape(x+41+(j-1)*48,y+379,45,9,(a.xp%5>=j or level(a)==10) and {88,196,250} or slate,2)
+    end
+    wrap(b,card.passive,x+160,y+399,250,17,cream,3)
+    text(f,"R   "..card.skill.."   ·   "..card.cd.." с",x+160,y+450,19,gold,251)
+    wrap(b,card.desc,x+160,y+474,253,16,cream,3)
+    text(f,"Навыки    ·    Очки "..free(a),x+324,y+181,25,gold,325,true)
+    box(6,x+702,y+176,148,34,slate)
+    text(b,"Сбросить",x+776,y+182,17,cream,132)
+    local skills={{"Двойной приём","Повторяет каждое "..(7-min(3,a[1]+1)).."-е применение пассивки."},
+        {"Перевязка","При R лечит до "..min(3,a[2]+1).." раненых рядом на 24 ОЗ."},
+        {"Боевой ритм","Пассивка сокращает откат R на "..(.25*min(3,a[3]+1)).." с."}}
+    for j,d in ipairs(skills) do
+        local t=y+219+(j-1)*57
+        local ok=free(a)>0 and a[j]<3
+        box(j,x+316,t,535,54,ok and {81,59,38} or dark,ok)
+        text(f,d[1].."    "..a[j].."/3",x+332,t+4,20,cream,365,true)
+        text(b,(a[j]<3 and "Далее  " or "")..d[2],x+332,t+27,16,gold,455,true)
+        text(f,ok and "+" or a[j]==3 and "III" or "",x+819,t+10,25,green,42)
+    end
+    text(f,level(a)<3 and "Специализация с 3-го уровня" or "Выбери одну специализацию",x+583,y+395,21,gold,512)
+    for j,d in ipairs(R.pack.company.contracts[card.key]) do
+        local l=x+316+(j-1)*270
+        box(j+3,l,y+424,265,101,a.path==j and moss or dark,a.path==j)
+        text(f,d[1],l+132,y+432,20,a.path==j and green or gold,241)
+        wrap(b,d[3],l+132,y+458,241,15,cream,4)
+    end
+    box(0,x+19,y+537,282,48,p.pick==i and slate or moss,true)
+    text(f,p.pick==i and "Убрать из отряда" or "Взять в отряд",x+160,y+546,24,cream,253)
+    text(b,v.err and "Ошибка записи. Проверь свободное место." or "Дополнительное место в отряде. Выбор сохраняется.",x+585,y+539,17,v.err and {255,114,92} or green,516)
+    text(b,"За волну +1 опыта, за победу ещё +2. Сброс бесплатный.",x+585,y+562,16,cream,514)
+end
+
+function M.install(R)
+    local director=require("director")
+    local room,v
+    local function visible()
+        local screen=director.active_item
+        if not screen or screen~=package.loaded.screen_map or not screen.window then room=nil v=nil return end
+        local current=room and room.parent==screen.window and room or screen.window:ci("hero_room_view")
+        if not current or current.hidden then room=current v=nil return end
+        if not v or room~=current or v.p.slot~=slot() then
+            local p=M.load(slot())
+            v={p=p,i=max(1,p.pick),boxes={},font=require("klove.font_db"):f("hud",40),body=g.newFont("_assets/kr6-desktop/fonts/DroidSansBold.ttf",30)}
+            room=current
+        end
+        return v
+    end
+    local present=g.present
+    function g.present(...)
+        local view=visible()
+        if view and not R.failed.room then
+            g.push("all") g.origin() g.setScissor() g.setShader()
+            local ok,err=pcall(draw,R,view)
+            g.pop()
+            if not ok then R.failed.room=err R.log(err) end
+        end
+        return present(...)
+    end
+    local down,up,keys,release=love.mousepressed,love.mousereleased,love.keypressed,love.keyreleased
+    local captured={}
+    function love.mousepressed(x,y,b,...)
+        local view=visible()
+        if view and not R.failed.room then
+            if b==1 then
+                for _,box in ipairs(view.boxes) do
+                    if R.pack.ui.skin.inside(box[1],box[2],box[3],box[4],x,y) then
+                        captured[b]=true action(view,box[5]) view.boxes={} return
+                    end
+                end
+            end
+            if view.open then
+                if b==2 then view.open=false view.boxes={} end
+                captured[b]=true return
+            end
+        end
+        if down then return down(x,y,b,...) end
+    end
+    function love.mousereleased(x,y,b,...)
+        if captured[b] then captured[b]=nil return end
+        if up then return up(x,y,b,...) end
+    end
+    function love.keypressed(k,...)
+        if v and v.open and not R.failed.room and visible() then
+            captured[k]=true
+            if k=="escape" then v.open=false v.boxes={}
+            elseif k=="left" or k=="right" then v.i=(v.i-1+(k=="left" and -1 or 1))%5+1
+            elseif k:match("^[1-5]$") then v.i=tonumber(k) end
+            return
+        end
+        if keys then return keys(k,...) end
+    end
+    function love.keyreleased(k,...)
+        if captured[k] then captured[k]=nil return end
+        if release then return release(k,...) end
+    end
+    local update=R.game.update
+    function R.game:update(...)
+        local st=self.store
+        local result=update(self,...)
+        if st and st.game_outcome and not R.failed.reward then
+            local ok,err=pcall(M.reward,R,st)
+            if not ok then R.failed.reward=err R.log(err) end
+        end
+        return result
+    end
+end
+return M
+
+end)()
+
+R.pack.workshop=(function()
+-- Each purchase belongs to one site. Branches from C remain independent.
+local M={}
+local min,max,floor=math.min,math.max,math.floor
+local families={
+    bow={"Стрелки","hunt","sky","fork","pick","rescue"},
+    rune={"Магия","arc","drain","solo","spark","ward"},
+    siege={"Артиллерия","shell","crush","scatter","pick","flare"},
+    guard={"Казармы","aid","crush","rescue","ward","charge"},
+    n={"Родник","aid","ward","drain","rescue","arc"},
+    b={"Дозорная башня","pick","sky","solo","hunt","charge"},
+    v={"Огненный маяк","flare","drain","shell","spark","scatter"}
+}
+local upgrades={
+    hunt={"Следопыт",65,6,"Стрела в самого раненого. При ОЗ ниже трети пробивает броню."},
+    sky={"Перехват",55,4,"Сбивает до двух воздушных целей магическим залпом."},
+    fork={"Развилка",80,7,"Три стрелы бьют разных врагов. Нужны хотя бы две цели."},
+    pick={"Бронебой",100,9,"Чистый урон по врагу с наибольшим запасом здоровья."},
+    rescue={"Прикрытие",90,7,"Защищает раненого бойца выстрелом в ближайшего к нему врага."},
+    arc={"Перемычка",90,7,"Молния бьёт первую цель и её соседа в радиусе 90."},
+    drain={"Переливание",105,9,"Бьёт магией и лечит самого раненого союзника поблизости."},
+    solo={"Поединок",75,6,"Если в радиусе ровно один противник, его пронзает луч."},
+    spark={"Отражение",85,7,"Удар по двум сильнейшим врагам, включая летающих."},
+    ward={"Оберег",110,10,"Лечит до трёх бойцов, у которых меньше половины ОЗ."},
+    shell={"Картечь",100,8,"Взрыв вокруг ближайшей наземной цели. Задевает четверых."},
+    crush={"Тиски",70,5,"Пробивает броню противника, связанного рукопашным боем."},
+    scatter={"Осколки",90,7,"Осколки разлетаются от сильнейшего врага в трёх его соседей."},
+    flare={"Огненный круг",115,9,"Поджигает группу из трёх и более наземных целей в одном месте."},
+    aid={"Лазарет",65,6,"Лечит одного бойца с наименьшей долей здоровья."},
+    charge={"Вылазка",110,8,"Бьёт до трёх врагов у ближайшего к противнику бойца."}
+}
+M.upgrades=upgrades
+M.families=families
+function M.start(R)
+    R.shop={sites={},list={},scan=0}
+end
+local function site(e)
+    local h=e.tower.holder_id
+    if h and h~=0 and h~=-1 then return "h"..tostring(h) end
+    return "p"..floor(e.pos.x+.5).."/"..floor(e.pos.y+.5)
+end
+local function disabled(e)
+    local t=e.tower
+    return e.pending_removal or t.blocked or (t.block_count or 0)>0 or t.sell or t.destroy or t.upgrade_to or
+        (e.unit and e.unit.is_stunned)
+end
+local function scan(R)
+    local s=R.shop
+    local list,keep,empty={},{},{}
+    local function add(k,group,p,e)
+        local old=s.sites[k]
+        local t=old and old.group==group and old or {id=k,group=group,owned={},due={}}
+        t.p,t.e,t.sleep=p,e,e and disabled(e) or false
+        if not keep[k] then list[#list+1]=t end
+        keep[k]=t
+    end
+    for _,e in pairs(R.battle.entities) do
+        if e.pos and e.tower and not e.pending_removal then
+            local k=site(e)
+            local group=R.pack.arsenal.classify(e)
+            if group and not e.tower.sell and not e.tower.destroy then add(k,group,e.pos,e)
+            elseif e.tower.type=="holder" or e.tower.sell or e.tower.destroy then empty[k]=true end
+        end
+    end
+    if R.field then
+        for _,k in ipairs({"b","v","n"}) do
+            local t=R.field[k]
+            if t.p then add(k,k,t.p) end
+        end
+    end
+    for k,t in pairs(s.sites) do
+        if not keep[k] and not empty[k] and t.e and not t.e.tower.sell and not t.e.tower.destroy then
+            t.missing=t.missing or R.time
+            if R.time-t.missing<2 then t.sleep=true keep[k]=t end
+        end
+    end
+    table.sort(list,function(a,b)
+        if a.p.x~=b.p.x then return a.p.x<b.p.x end
+        if a.p.y~=b.p.y then return a.p.y<b.p.y end
+        return a.id<b.id
+    end)
+    s.list,s.sites=list,keep
+    local at
+    for i,t in ipairs(list) do
+        t.missing=nil t.order=i
+        if t.id==s.id then at=i end
+    end
+    s.target=list[at or 1]
+    s.id=s.target and s.target.id
+    s.scan=R.time+.2
+end
+function M.buy(R,i)
+    local st,s=R.battle,R.shop
+    if st.paused or st.game_outcome or not s.open or not s.target then return false end
+    local id=s.target.id
+    scan(R)
+    local t=s.target
+    if not t or t.id~=id or t.sleep or t.owned[i] or i<1 or i>5 then return false end
+    local def=upgrades[families[t.group][i+1]]
+    if st.player_gold<def[2] then return false end
+    st.player_gold=st.player_gold-def[2]
+    t.owned[i]=true t.due[i]=R.time+.35
+    s.active=true R.arsenal.active=true
+    return true
+end
+local function fire(R,t,key,src)
+    local a=R.pack.arsenal.tools
+    local s=R.arsenal
+    local pos=t.p
+    local radius=t.e and min(320,tonumber(t.e.attacks and t.e.attacks.range) or 170) or R.field[t.id].r
+    local ground=key=="shell" or key=="flare" or key=="crush" or key=="scatter" or key=="charge"
+    local g={e=src,key=ground and "forge" or "coil"}
+    local from={x=pos.x,y=pos.y+36}
+    local force=7+min(18,(R.battle.level_idx or 1))*.6
+    local function shot(e,f,d,p) a.ray(s,g,p or from,e,force*f,d or DAMAGE_MAGICAL) end
+    if key=="aid" then
+        return a.heal(s,g,a.injured(s.allies,pos,radius),force*1.6)>0
+    elseif key=="ward" then
+        local n=0
+        for _,e in ipairs(s.allies) do
+            if e.health.hp*2<e.health.hp_max and a.distance(pos,e.pos)<=radius^2 then
+                a.heal(s,g,e,force*2) n=n+1
+                if n==3 then break end
+            end
+        end
+        return n>0
+    end
+    local ls=a.nearby(s.enemies,pos,radius,ground,(key=="pick" or key=="spark" or key=="scatter") and a.stronger or key=="hunt" and a.weakest)
+    local e=ls[1]
+    if not e then return false end
+    if key=="hunt" then shot(e,1.8,e.health.hp*3<e.health.hp_max and DAMAGE_TRUE or DAMAGE_PHYSICAL)
+    elseif key=="pick" then shot(e,2.4,DAMAGE_TRUE)
+    elseif key=="solo" then
+        if ls[2] then return false end
+        shot(e,3.2)
+    elseif key=="fork" or key=="spark" then
+        if not ls[2] then return false end
+        for j=1,min(#ls,key=="fork" and 3 or 2) do shot(ls[j],1.3,key=="fork" and DAMAGE_PHYSICAL or DAMAGE_MAGICAL) end
+    elseif key=="sky" then
+        local n=0
+        for _,v in ipairs(ls) do
+            if a.flying(v) then shot(v,1.6) n=n+1 if n>=2 then break end end
+        end
+        return n>0
+    elseif key=="crush" then
+        for _,v in ipairs(ls) do if a.blocked(v) then shot(v,1.9,DAMAGE_TRUE) return true end end
+        return false
+    elseif key=="drain" then
+        local ally=a.injured(s.allies,pos,radius)
+        if not ally then return false end
+        shot(e,1.7) a.heal(s,g,ally,force*1.7)
+    elseif key=="arc" or key=="scatter" then
+        local others=a.nearby(s.enemies,e.pos,90,ground,nil,{[e]=true})
+        if not others[1] then return false end
+        if key=="arc" then shot(e,1.5) end
+        for j=1,min(key=="arc" and 1 or 3,#others) do shot(others[j],1.3,DAMAGE_MAGICAL,e.pos) end
+    elseif key=="rescue" or key=="charge" then
+        local best,chosen,d=72^2
+        for _,v in ipairs(s.allies) do
+            if key=="charge" or v.health.hp<v.health.hp_max then
+                for _,foe in ipairs(ls) do
+                    local n=a.distance(v.pos,foe.pos)
+                    if n<best then best,chosen,d=n,v,foe end
+                end
+            end
+        end
+        if not chosen then return false end
+        if key=="rescue" then shot(d,2.3,DAMAGE_PHYSICAL)
+        else a.ring(s,g,chosen.pos,72,3,force*1.7,DAMAGE_PHYSICAL) end
+    elseif key=="shell" then a.ring(s,g,e.pos,61,4,force*1.4,DAMAGE_EXPLOSION)
+    elseif key=="flare" then
+        for _,v in ipairs(ls) do
+            if #a.nearby(s.enemies,v.pos,63,true)>=3 then
+                a.ring(s,g,v.pos,63,5,force*1.6,DAMAGE_MAGICAL) return true
+            end
+        end
+        return false
+    else return false end
+    return true
+end
+function M.tick(R,game,dt)
+    local s=R.shop
+    if not (s.open or s.active) or R.time<s.scan or R.battle.game_outcome then return end
+    scan(R)
+    if not s.active or not R.arsenal.enemies then return end
+    for _,t in ipairs(s.list) do
+        if not t.sleep and next(t.owned) then
+            local src=t.e or R.pack.fieldworks.operator(R)
+            if src then
+                for i=1,5 do
+                    if t.owned[i] and t.due[i]<=R.time then
+                        local key=families[t.group][i+1]
+                        local fired=fire(R,t,key,src)
+                        t.due[i]=R.time+(fired and upgrades[key][3] or .45)
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function change(s,delta)
+    if #s.list==0 then return end
+    s.target=s.list[1+(s.target.order-1+delta)%#s.list]
+    s.id=s.target.id
+end
+local function selectNear(R,gui,x,y)
+    local s=R.shop
+    local z=R.pack.ui.skin.metrics()
+    local best=58^2
+    for _,v in ipairs(s.list) do
+        local u,w=gui:g2s(v.p)
+        local d=((u-x)/z)^2+((w-y)/z-14)^2
+        if d<best then best=d s.id=v.id s.target=v end
+    end
+end
+function M.key(R,game,k,rep)
+    local s=R.shop
+    if not s.open and k~="g" then return end
+    if rep then return true end
+    if k=="g" or k=="escape" then
+        s.open=not s.open
+        if s.open then
+            R.ui.open=false
+            if R.pet then R.pet.selected=false end
+            if R.field then R.field.mode=nil end
+            local gui=game.game_gui
+            local e=gui.selected_entity
+            local selected=e and e.tower and e.pos and site(e)
+            if gui.mode~="IDLE" then gui.c_deselect() end
+            if selected then s.id=selected end
+            scan(R)
+            if not selected then selectNear(R,gui,love.mouse.getPosition()) end
+        end
+    elseif k=="left" then change(s,-1)
+    elseif k=="right" or k=="tab" then change(s,1)
+    elseif k:match("^[1-5]$") then M.buy(R,tonumber(k))
+    elseif k=="c" or k=="n" or k=="v" or k=="b" or k=="t" then s.open=false return end
+    return true
+end
+local function layout(w,h) return w-400,(h-535)*.5 end
+function M.press(R,game,x,y,b)
+    local s=R.shop
+    if not s.open then return end
+    local skin=R.pack.ui.skin
+    local z,w,h=skin.metrics()
+    local l,t=layout(w,h)
+    local u,v=x/z-l,y/z-t
+    if b~=1 or skin.inside(326,8,41,40,u,v) then s.open=false
+    elseif skin.inside(0,0,378,535,u,v) then
+        if skin.inside(12,54,49,42,u,v) then change(s,-1)
+        elseif skin.inside(317,54,49,42,u,v) then change(s,1)
+        else
+            for i=1,5 do
+                if skin.inside(12,105+(i-1)*76,354,72,u,v) then M.buy(R,i) end
+            end
+        end
+    else selectNear(R,game.game_gui,x,y) end
+    return true
+end
+function M.draw(R,game,z,w,h,mx,my)
+    local s=R.shop
+    local sk=R.pack.ui.skin
+    local panel,text,wrap=sk.panel,sk.text,sk.wrap
+    local f,b=R.ui.font,R.ui.body
+    local gold,cream,green={255,211,113},{255,245,219},{148,249,153}
+    local slate,wood={63,59,75},{62,43,32}
+    local l,t=layout(w,h)
+    local v=s.target
+    if v then
+        local x,y=game.game_gui:g2s(v.p)
+        local g=love.graphics
+        g.setColor(green) g.setLineWidth(3)
+        g.ellipse("line",x/z,y/z,41,22,44)
+        g.polygon("fill",x/z-8,y/z-73,x/z+8,y/z-73,x/z,y/z-62)
+    end
+    panel(l,t,378,535,wood,{164,162,183})
+    panel(l+6,t+5,366,46,slate)
+    text(f,"Мастерская",l+22,t+13,24,cream,174,true)
+    text(b,game.store.player_gold.." мон.",l+261,t+16,18,gold,112)
+    text(f,"X",l+346,t+14,21,cream,32)
+    if not v then
+        wrap(b,"Сначала построй башню или поставь полевую установку.",l+189,t+196,297,21,cream,4)
+        text(f,"G    Закрыть",l+189,t+303,22,gold,270)
+        return
+    end
+    local fam=families[v.group]
+    text(f,"<",l+36,t+61,24,gold,30)
+    text(f, fam[1].."    "..v.order.."/"..#s.list,l+189,t+61,22,gold,256)
+    text(f,">",l+342,t+61,24,gold,30)
+    for i=1,5 do
+        local d=upgrades[fam[i+1]]
+        local y=t+105+(i-1)*76
+        local hot=sk.inside(l+12,y,354,72,mx,my)
+        local own=v.owned[i]
+        panel(l+12,y,354,72,own and {41,66,47} or {39,30,26},hot and cream or own and green or nil)
+        text(f,i.."   "..d[1],l+25,y+6,20,cream,192,true)
+        local left=math.ceil((v.due[i] or 0)-R.time)
+        text(b,own and (left>1 and left.." с" or "Куплено") or d[2].." мон.",l+305,y+9,16,
+            own and green or game.store.player_gold>=d[2] and gold or {247,148,123},97)
+        wrap(b,d[4].."   "..d[3].." с",l+189,y+30,326,16,cream,2)
+    end
+    text(b,v.sleep and "Башня временно недоступна" or "ЛКМ по башне или стрелки    ·    1–5 купить",l+189,t+487,16,gold,345)
+    text(b,"G   Закрыть    ·    Бой продолжается",l+189,t+507,15,cream,340)
+end
+return M
+
+end)()
+
+local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","career","workshop","ui"}
 local function setup(game)
     R.game=game
     for _,k in ipairs(parts) do
