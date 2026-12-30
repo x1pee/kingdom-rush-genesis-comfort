@@ -176,6 +176,18 @@ advance(5)
 b.ranged.attacks[1].ts=world.tick_ts
 advance(1)
 check(#world.damage_queue,1)
+for _,group in ipairs({"knights","elven_barrack","miners"}) do
+    local member,foe=battle("soldier_"..group)
+    local owner=add("tower_"..group)
+    owner.tower={type=group}
+    member.soldier.tower_id=owner.id
+    advance(3)
+    local recovery=m.recovery(member)
+    assert(math.abs(recovery-(group=="miners" and 7.2 or 10))<.001)
+    member.soldier.target_id=nil
+    advance(.25)
+    assert(math.abs(m.recovery(member)-7.2)<.001)
+end
 local little,mob=battle("reinforcement")
 little.reinforcement={}
 little.health.hp_max=40

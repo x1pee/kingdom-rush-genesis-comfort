@@ -45,10 +45,11 @@ local function icon(R,k,x,y,size,clock)
 end
 function M.action(R,v,act)
     if type(act)=="number" then v.k=act v.error=nil v.info=nil return end
-    local p,k=v.deck,v.k
+    local old=v.k and v.k>4
+    local p,k=old and v.schools or v.deck,old and v.k-4 or v.k
     if not k or p.slot~=R.pack.career.slot() then return end
     local a=p[k]
-    if act=="equip" then p.pick=p.pick==k and 0 or k
+    if act=="equip" and not old then p.pick=p.pick==k and 0 or k
     elseif act=="reset" then a.path=0 a.tier=0
     elseif act:sub(1,1)=="r" then
         local path,tier=tonumber(act:sub(2,2)),tonumber(act:sub(3,3))
@@ -58,7 +59,9 @@ function M.action(R,v,act)
         a.path=path a.tier=tier
     else return end
     v.info=nil v.error=not R.pack.spells.save(p)
-    if v.error then v.deck=R.pack.spells.load(R) end
+    if v.error then
+        if old then v.schools=R.pack.legacy.load(R) else v.deck=R.pack.spells.load(R) end
+    end
 end
 function M.room(R,v)
     local sk=R.pack.ui.skin
@@ -88,20 +91,46 @@ function M.room(R,v)
         end
     end
     local k=v.k
+    local old=k and k>4
+    local current=old and k-4 or v.focus or 1
+    local show=box(4+current,-164,301,328,53)
+    panel(-164,301,328,53,old and slate or wood,show and cream or gold)
+    text(f,"Школы заклинаний",-1,306,20,gold,300)
+    text(b,R.pack.legacy.book[current].name,-1,330,14,cream,305)
     if not k then return end
-    local a,card=p[k],R.pack.spells.book[k]
+    if old then k=current p=v.schools end
+    local a,card=p[k],(old and R.pack.legacy or R.pack.spells).book[k]
     box("shield",-349,-99,698,374)
     panel(-349,-99,698,374,wood,silver)
     panel(-341,-90,242,355,ink)
     text(f,card.name,-220,-81,23,gold,222)
+    if old then
+        local pal=R.pack.art.palette[card.style]
+        for j=-1,1,2 do
+            local x=-220+j*85
+            local hot=box(5+(k-1+j)%12,x-21,-18,42,45)
+            panel(x-21,-18,42,45,slate,hot and gold or silver)
+            g.setColor(cream) g.setLineWidth(4)
+            g.line(x-j*4,-5,x+j*5,4,x-j*4,13)
+        end
+        for j=-1,1,2 do
+            local x=-220+j*22
+            g.setColor(pal[1]) g.polygon("fill",-220,-23,x,-33,x+j*17,-28,x+j*17,23,x,19,-220,27)
+            g.setColor(gold) g.setLineWidth(3) g.polygon("line",-220,-23,x,-33,x+j*17,-28,x+j*17,23,x,19,-220,27)
+            for n=1,3 do g.setColor(cream) g.line(x-j*10,-17+n*8,x+j*7,-20+n*8) end
+        end
+        text(b,k.." / 12",-220,40,16,jade,215)
+        wrap(b,"Эффект срабатывает вместе с заклинанием. Радиус 125. Без прицела центр у первого живого героя.",-220,68,216,15,cream,6)
+    else
     icon(R,k,-220,2,106,clock)
     text(b,"Откат  "..card.cd.." с    ·    Радиус  "..card.r,-220,59,16,jade,217)
     wrap(b,card.body,-220,84,216,16,cream,5)
+    end
     text(b,"Опыт   "..a.xp.." / 5",-220,168,16,cream,210)
     for j=1,5 do sk.shape(-318+(j-1)*40,191,37,8,j<=a.xp and {90,208,251} or slate,2) end
-    local equip=box("equip",-329,209,218,45)
+    local equip=box(old and "back" or "equip",-329,209,218,45)
     panel(-329,209,218,45,p.pick==k and slate or {46,100,64},equip and cream or gold)
-    text(f,p.pick==k and "Убрать из набора" or "Взять в бой",-220,218,22,cream,200)
+    text(f,old and "К выбору" or p.pick==k and "Убрать из набора" or "Взять в бой",-220,218,22,cream,200)
     text(f,"Две школы",-81,-81,25,gold,200,true)
     local hover=box("reset",170,-86,117,34)
     panel(170,-86,117,34,slate,hover and gold or silver)
@@ -128,7 +157,7 @@ function M.room(R,v)
         g.polygon("fill",l+98,91,l+110,91,l+104,100)
     end
     text(b,v.error and "Не удалось записать выбор" or v.info or "За успешное применение +1 опыта",122,218,16,gold,410)
-    text(b,"Дополнительное место    ·    ЛКМ или D в бою",122,241,15,cream,410)
+    text(b,old and "Выбор и базовые улучшения остались в списке" or "Дополнительное место    ·    ЛКМ или D в бою",122,241,15,cream,410)
 end
 local function rect(R,w,h)
     local gui=R.game.game_gui

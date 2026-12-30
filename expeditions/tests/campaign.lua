@@ -193,6 +193,7 @@ local function orders(R,game,t)
         end
     end
     if game.game_gui.mode=="IDLE" and (score<48 or foes>=8) then
+        if id:match("Schools") and R.magic.ready<=R.time then R.pack.spells.cast(R,p) end
         for _,k in ipairs({"q","w","e"}) do
             key(k)
             if game.game_gui.mode:match("^POWER") then
@@ -208,6 +209,15 @@ local function play(game,R,d)
     assert(R.frontier==(id:match("frontier")~=nil) and R.mission==(id:match("siege")~=nil))
     game:force_fps(30)
     local stage=st.level_idx
+    if id:match("Schools") then
+        assert(love.filesystem.getIdentity():match('^GenesisRQA_'))
+        local p=R.schools.data
+        for i=1,3 do p[i].xp=5 p[i].path=i==2 and 1 or 2 p[i].tier=2 end
+        local book=R.magic.data
+        book.pick=1 book[1]={xp=5,path=1,tier=2}
+        assert(R.pack.spells.save(book))
+        R.pack.spells.start(R)
+    end
     local t0=love.timer.getTime()
     local prev,stuck,last=-1,0,0
     local used=0
@@ -258,6 +268,7 @@ local function play(game,R,d)
     local saved=require("storage"):load_slot()
     for k,v in pairs(R.failed) do log("broken",k,v) end
     if R.field then log("abilities",R.field.b.shots,R.field.v.shots,used,R.field.b.casts or 0,R.field.v.casts or 0) end
+    log("pressure",R.pressure,R.reinforced,R.schools and R.schools.casts,R.magic and R.magic.casts)
     local record=st.game_outcome
     local items={}
     if type(record)=="table" then

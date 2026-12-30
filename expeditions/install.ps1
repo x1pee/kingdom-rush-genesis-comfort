@@ -46,7 +46,7 @@ function New-ExpeditionEntry([string]$label,[string]$identity,[int]$level,[strin
     $link.WorkingDirectory=$GameDirectory
     $link.Arguments=$arguments
     $link.IconLocation="$exe,0"
-    $link.Description="Genesis Expeditions 0.5.0 | $label"
+    $link.Description="Genesis Expeditions 0.6.0 | $label"
     if($level -gt 0){$link.Description+=" | "+$tiers[$tier-1]}
     $link.Save()
     $readback=$wsh.CreateShortcut($location)
@@ -95,7 +95,7 @@ foreach ($mode in @('Frontier','Campaign','Siege')) {
     }
 }
 $guide=Join-Path $release 'Начать здесь.txt'
-if(!(Test-Path -LiteralPath $guide) -or (Get-FileHash -LiteralPath $guide).Hash -eq 'B4606F0E3A0C265BDA4F7E306A03FBA2340FF3796A5E64D1E932637FCE1D312B'){
+if(!(Test-Path -LiteralPath $guide) -or (Get-FileHash -LiteralPath $guide).Hash -in @('B4606F0E3A0C265BDA4F7E306A03FBA2340FF3796A5E64D1E932637FCE1D312B','FAAC3B4792EB84CC71F0745D28FF8411BC6F2B5A2BDC5AB0AF9F6040D9291BFB')){
     [IO.File]::WriteAllText($guide,[IO.File]::ReadAllText((Join-Path $root 'START-RU.txt')),[Text.UTF8Encoding]::new($true))
 }
 $display=$tiers[$Difficulty-1]

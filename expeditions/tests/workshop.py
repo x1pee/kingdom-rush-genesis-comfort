@@ -78,6 +78,20 @@ R.frontier=false
 R.pet=nil
 A.install(R)
 love.mouse={getPosition=function() return 0,0 end}
+for _,name in ipairs({"miners","tree","culverine","knights","archers"}) do
+    for lvl=1,4 do
+        local tower={id=10,pos=vec(1,2),tower={level=lvl,type=name},template_name="tower_"..name.."_lvl"..lvl}
+        local st={level_idx=6,level_mode=1,entities={[10]=tower},damage_queue={}}
+        local game={store=st}
+        local group=assert(A.classify(tower))
+        A.start(R,game)
+        R.arsenal.active=true
+        R.arsenal.choices[group]={key="horn",rank=1}
+        A.tick(R,game,.2)
+        local extra=(name=="knights" or name=="archers") and 0 or lvl
+        assert(R.arsenal.guns[tower].power==({6,13,22,32})[lvl]+extra)
+    end
+end
 local uniq={}
 for name,family in pairs(W.families) do
     for i=2,6 do

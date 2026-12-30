@@ -1,4 +1,4 @@
-local R={pack={},failed={},version="0.5.0"}
+local R={pack={},failed={},version="0.6.0"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil
@@ -12,7 +12,7 @@ local function call(name,fn,...)
     R.log(name.." ERROR "..tostring(res))
 end
 -- @MODULES@
-local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","career","workshop","roster","spells","grimoire","ui"}
+local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","career","workshop","roster","spells","grimoire","legacy","ui"}
 local function setup(game)
     R.game=game
     for _,k in ipairs(parts) do
@@ -84,6 +84,9 @@ local function start(game)
             if not touch and R.pack.ui and call("ui.press",R.pack.ui.press,R,game,x,y,b) then
                 R.buttons[b]=true
                 return
+            end
+            if b==1 and R.battle==game.store then
+                call("legacy.aim",R.pack.legacy.aim,R,game,x,y)
             end
             return press(self,x,y,b,touch,...)
         end

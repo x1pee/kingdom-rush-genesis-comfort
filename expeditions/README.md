@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.5.0
+# Genesis Expeditions 0.6.0
 
 A separate, optional campaign overhaul for the Windows version of Kingdom Rush Genesis **3.00.018**. The in-game additions are in Russian. This beta includes a full campaign balance pass, two new maps and seven alternative missions. No story or encounter details below.
 
 ## Install on Windows
 
-1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.5.0.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
+1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.6.0.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
 2. Launch your own copy of the game at least once, create a save slot, then close the game. Keep a backup of your saves.
 3. In PowerShell, run the following command from this directory. Substitute the folder containing the game executable.
 
@@ -25,6 +25,8 @@ To play with the progress in your regular profile, close the game and back up th
 ## Controls
 
 **Заклинания** has four extra cards at the right of the second row. Select one and click **Взять в бой** to equip it alongside the three normal spells. In battle click its icon or press **D**, then left-click a suitable target. Right-click or press D again to cancel. Hover over the button for details.
+
+**Заклинания → Школы заклинаний** opens two new paths for each of the 12 stock spells. Browse the book with its arrows. Click **К выбору** to return to stock upgrades and equipment. Original unlocks, targeting and cooldowns apply. The selected path triggers on a successful cast. The school is optional. Its progress starts with this version and lives in the two rotating `Schools-<slot>-0.txt` and `Schools-<slot>-1.txt` files per profile. No prior casts are inferred.
 
 Successful casts earn one experience point each. Return to the spell room after two and five casts to select the first and second ranks. Each spell offers two mutually exclusive schools. Select the other school's first rank to switch. Resetting or switching preserves XP. Back up the rotating `Spellbook-<slot>-0.txt` and `Spellbook-<slot>-1.txt` files in your profile if present.
 
@@ -48,7 +50,7 @@ Click an empty building plot, then choose a field card next to the standard whee
 
 The two new maps use slots 3 and 6 in their own profile. They use the engine's existing field size. The captain tab uses a separate roster in the hero room. Field towers are deployed during combat. The campaign alterations target campaign mode. The game’s own hero and tower unlocks still apply.
 
-The campaign has 18 main stages and 6 additional stages. The two new stages and seven mission variants are separate. See the [0.5.0 spell checks](analysis/verification-050.md), [0.4.0 checks](analysis/verification-040.md), [0.3.0 test results](analysis/verification-030.md) and [earlier campaign report](analysis/verification.md). The earlier balance workbook contains spoilers and estimates for the 0.2.0 baseline. It does not account for the field towers. Results of scripted battles are not player win rates.
+The campaign has 18 main stages and 6 additional stages. The two new stages and seven mission variants are separate. See the [0.6.0 checks](analysis/verification-060.md) and [0.6.0 balance tables with spoilers](analysis/Balance-060.xlsx). Older results include the [0.5.0 spell checks](analysis/verification-050.md), [0.4.0 checks](analysis/verification-040.md), [0.3.0 test results](analysis/verification-030.md) and [earlier campaign report](analysis/verification.md). The original Balance.xlsx workbook is historical. Results of scripted battles are not player win rates.
 
 ## Removal
 
@@ -69,7 +71,7 @@ python -B -X utf8 tests/workshop.py "<game directory>"
 The optional Windows harness in `qa.py` uses a temporary identity, a private desktop and muted audio. Set `GENESIS_DIR` to the game directory. The input probes use 3440 × 1440, the stock keyboard layout and the Comfort profile settings. The workshop test uses simulated combatants to trigger every purchase individually across 44 building identifiers and three field towers. Run `python -B -X utf8 qa.py room tests/room menu 110000 3` for the hero room with slot 1 in use. Run `python -B -X utf8 qa.py academy tests/academy 5 120000 3` for auto-deployment, gold spending, field healing, tier retention and wave XP. These two checks seed test XP and the second also supplies test gold. The separate campaign probe checks victory XP without those fixtures. Logs and screenshots are local. Never publish saved games or profile configuration.
 
 This independent mod requires a copy of the game. No game executable, original game archive, ripped artwork or audio is included. The two new background paintings were generated with OpenAI image tools. Roads, character animation and combat effects are drawn at runtime.
-Version 0.5.0 uses Comfort 1.1.2 video behavior. The previous technical report covers Expeditions 0.2.1.
+Version 0.6.0 uses Comfort 1.1.2 video behavior. The previous technical report covers Expeditions 0.2.1.
 
 
 ### Control and recovery checks in 0.2.3

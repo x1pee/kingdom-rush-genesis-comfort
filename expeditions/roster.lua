@@ -105,6 +105,10 @@ function M.install(R)
             v={slot=R.pack.career.slot(),magic=magic,deck=magic and R.pack.spells.load(R) or M.load(R),boxes={},font=require("klove.font_db"):f("hud",40),
                 body=g.newFont("_assets/kr6-desktop/fonts/DroidSansBold.ttf",30)}
         end
+        if magic then
+            if not v.schools then v.schools=R.pack.legacy.load(R) end
+            v.focus=R.pack.legacy.index[power.unit_shown] or v.focus or 1
+        end
         return v
     end
     local present,down,up,key,keyUp=g.present,love.mousepressed,love.mousereleased,love.keypressed,love.keyreleased
@@ -154,6 +158,7 @@ function M.install(R)
                     if not rep then
                         if k=="escape" then v.k=nil
                         elseif k=="return" then R.pack.grimoire.action(R,v,"equip")
+                        elseif v.k>4 then R.pack.grimoire.action(R,v,5+(v.k-5+(k=="left" and -1 or 1))%12)
                         else R.pack.grimoire.action(R,v,1+(v.k-1+(k=="left" and -1 or 1))%4) end
                     end
                     captured[k]=true return

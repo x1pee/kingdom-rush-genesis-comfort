@@ -1520,7 +1520,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.5.0"}
+local R={pack={},failed={},version="0.6.0"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil
@@ -1948,7 +1948,47 @@ function M.install(R)
  end
  W._remaster_director=true
 end
-function M.start(R,game) end
+local high={[1]=true,[2]=true,[3]=true,[9]=true,[10]=true,[15]=true}
+local tight={[5]=true,[6]=true,[7]=true,[8]=true,[11]=true,[12]=true,[13]=true,[19]=true,[21]=true,[23]=true,[24]=true}
+local pressure={{0,1,2,3},{1,3,5,7},{2,5,8,11},{3,6,10,14}}
+-- Only the 22 clean finishes in the first tier-four batch get a tougher light screen.
+local vanguard={[1]=true,[2]=true,[3]=true,[4]=true,[5]=true,[6]=true,[9]=true,
+ [14]=true,[15]=true,[17]=true,[18]=true,[19]=true,[20]=true,[22]=true}
+function M.percent(mode,id,d)
+ if mode=="base" or not profiles[id] then return 0 end
+ local alt=mode=="mission" and missions[id] or mode=="frontier" and (id==3 or id==6)
+ return pressure[alt and 4 or tight[id] and 1 or high[id] and 3 or 2][d] or 0
+end
+function M.reserve(hp,pct,screen)
+ if hp<10 or hp>1500 then return 0 end
+ if screen and hp<=250 then pct=pct+16 end
+ return math.floor(hp*pct/100+.5)
+end
+function M.screen(mode,id,d)
+ if d~=4 or mode=="base" then return false end
+ if mode=="mission" and missions[id] then return id~=23 end
+ if mode=="frontier" and (id==3 or id==6) then return true end
+ return vanguard[id] or false
+end
+function M.start(R,game)
+ local s=game.store
+ local mode=R.frontier and "frontier" or R.mission and "mission" or "campaign"
+ R.pressure=s.level_mode==GAME_MODE_CAMPAIGN and M.percent(mode,s.level_idx,s.level_difficulty) or 0
+ R.screen=s.level_mode==GAME_MODE_CAMPAIGN and M.screen(mode,s.level_idx,s.level_difficulty)
+ R.reinforced=0
+end
+function M.spawn(R,e)
+ if e._expReserve or R.pressure==0 or not e.nav_path or e.hero or e.soldier or e.boss or e.enemy.boss then return end
+ local h=e.health
+ if not h or h.dead or not h.hp_max or not h.hp or h.hp<=0 then return end
+ e._expReserve=true
+ local bonus=M.reserve(h.hp_max,R.pressure,R.screen)
+ if bonus>0 then
+  h.hp=h.hp+math.floor(bonus*h.hp/h.hp_max)
+  h.hp_max=h.hp_max+bonus
+  R.reinforced=R.reinforced+1
+ end
+end
 return M
 
 end)()
@@ -2732,7 +2772,7 @@ M.rates = {
     hero_gerald=.30, hero_rhodes=.29, hero_malik=.76, hero_connor=.55,
     hero_oni=.45, hero_princess=.50, hero_bolin=.70, hero_zefira=.70,
     hero_myriath=.76, hero_illiana=.68, hero_ignus=.52, hero_osnir=.40,
-    hero_ashbite=.26, hero_drakkan=.31, hero_faustus=.28
+    hero_ashbite=.22, hero_drakkan=.27, hero_faustus=.24
 }
 
 local function base_rate(e)
@@ -2828,10 +2868,13 @@ local function traits(store, e, states, allies, now)
         end
     elseif name == "hero_princess" then
         if s.target and s.wound and now-s.wound <= .5 and dist2(e,s.target)<=94^2 then
-            strike(store,e,s,s.target,now,6,1)
+            strike(store,e,s,s.target,now,4,1)
         end
     elseif name == "hero_ignus" then
         if not s.target and s.blocked and now-s.blocked <= 2 then s.rate = s.rate+.60 end
+        if block>=2 and dist2(e,s.target)<=94^2 and hp<.6 then
+            strike(store,e,s,s.target,now,5,1.1)
+        end
     elseif name == "hero_zefira" then
         if e.pos then
             if not s.anchorX then s.anchorX,s.anchorY = e.pos.x,e.pos.y end
@@ -2848,7 +2891,7 @@ local function traits(store, e, states, allies, now)
             if e ~= other and t.active then
                 local d = dist2(e,other)
                 local kind = other.template_name or ""
-                if name=="hero_bolin" and t.target and now-t.since >= 2 then
+                if name=="hero_bolin" and t.target and now-t.since >= 1 then
                     local distance = dist2(e,t.target)
                     if distance >= 70^2 and distance <= 200^2 and
                        (distance < best or distance == best and t.target.id < focus.id) then
@@ -2861,6 +2904,9 @@ local function traits(store, e, states, allies, now)
                     assist(t,.55)
                 elseif name=="hero_myriath" and d<=130^2 and kind:find("^soldier_myriath_") then
                     assist(t,.95)
+                    if t.target and dist2(e,t.target)<best and dist2(e,t.target)<=175^2 then
+                        focus,best=t.target,dist2(e,t.target)
+                    end
                     paired = true
                 elseif name=="hero_drakkan" and d<=160^2 and kind=="soldier_drakkan_clone" then
                     assist(t,.55)
@@ -2880,7 +2926,7 @@ local function traits(store, e, states, allies, now)
             local bonus = name=="hero_myriath" and .75 or name=="hero_illiana" and .45 or .20
             s.rate = s.rate + bonus
         end
-        if focus then strike(store,e,s,focus,now,5,1.25) end
+        if focus then strike(store,e,s,focus,now,name=="hero_myriath" and 5 or 4,name=="hero_myriath" and .85 or 1.25) end
     end
 end
 
@@ -2914,6 +2960,7 @@ function M.tick(R, game, dt)
     local now = store.tick_ts or q.now
     local allies, states = {}, q.states
     for _,e in pairs(store.entities) do
+        if e.enemy and R.pressure then R.pack.levels.spawn(R,e) end
         -- Disable only natural enemy recovery. Keep spell healing and unit scripts intact.
         if e.regen and type(e.regen.health)=="number" and e.regen.health~=0 then
             local owner=e.aura and e.ignore_base_regen and game.store.entities[e.aura.source_id]
@@ -2923,6 +2970,11 @@ function M.tick(R, game, dt)
             local s = states[e] or {bank=0}
             states[e],allies[#allies+1] = s,e
             observe(store,e,s,now)
+            if s.target and not e.hero and e.soldier and now-s.since>=2 then
+                local owner=store.entities[e.soldier.tower_id]
+                local group=owner and owner.tower and owner.tower.type
+                if group=="knights" or group=="elven_barrack" then assist(s,.28) end
+            end
         else
             states[e]=nil
         end
@@ -3412,6 +3464,9 @@ local function scan(s,st)
                 g.key,g.rank,g.squad,g.group=pick.key,pick.rank,{},group
                 g.range=min(360,tonumber(e.attacks and e.attacks.range) or fallbackRange[group])
                 g.power=power[lvl]
+                if name=="tree" or name=="miners" or name=="culverine" then
+                    g.power=g.power+lvl
+                end
                 g.height=(group=="guard" and 37 or group=="siege" and 43 or 54)+(lvl-1)*4
                 g.origin=e.pos
                 g.name=name
@@ -6337,6 +6392,10 @@ function M.install(R)
             v={slot=R.pack.career.slot(),magic=magic,deck=magic and R.pack.spells.load(R) or M.load(R),boxes={},font=require("klove.font_db"):f("hud",40),
                 body=g.newFont("_assets/kr6-desktop/fonts/DroidSansBold.ttf",30)}
         end
+        if magic then
+            if not v.schools then v.schools=R.pack.legacy.load(R) end
+            v.focus=R.pack.legacy.index[power.unit_shown] or v.focus or 1
+        end
         return v
     end
     local present,down,up,key,keyUp=g.present,love.mousepressed,love.mousereleased,love.keypressed,love.keyreleased
@@ -6386,6 +6445,7 @@ function M.install(R)
                     if not rep then
                         if k=="escape" then v.k=nil
                         elseif k=="return" then R.pack.grimoire.action(R,v,"equip")
+                        elseif v.k>4 then R.pack.grimoire.action(R,v,5+(v.k-5+(k=="left" and -1 or 1))%12)
                         else R.pack.grimoire.action(R,v,1+(v.k-1+(k=="left" and -1 or 1))%4) end
                     end
                     captured[k]=true return
@@ -6514,12 +6574,12 @@ M.book={
      {{"Копьемёт","Каждый страж раз в 2 с бросает копьё на 16 физического урона."},
       {"Навылет","Копьё пробивает цель и ранит ещё до двух врагов за ней."}}}
 }
-local function filename(slot,seq) return "Spellbook-"..slot.."-"..(seq%2)..".txt" end
-local function read(raw,slot)
+local function filename(slot,seq,native) return (native and "Schools-" or "Spellbook-")..slot.."-"..(seq%2)..".txt" end
+local function read(raw,slot,native)
     if not raw or #raw>128 then return end
     local n,k,body=raw:match("^S1 (%d+) ([0-4]) (%d+)$")
-    if not n or #n>10 or #body~=12 then return end
-    local data={slot=slot,seq=tonumber(n),pick=tonumber(k)}
+    if not n or #n>10 or #body~=(native and 36 or 12) then return end
+    local data={native=native,slot=slot,seq=tonumber(n),pick=tonumber(k)}
     for x,b,t in body:gmatch("(%d)(%d)(%d)") do
         x,b,t=tonumber(x),tonumber(b),tonumber(t)
         if x>5 or b>2 or t>2 or (b==0)~=(t==0) or (t==1 and x<2) or (t==2 and x<5) then return end
@@ -6527,13 +6587,13 @@ local function read(raw,slot)
     end
     return data
 end
-function M.load(R)
+function M.load(R,native)
     local idx=R.pack.career.slot()
-    local data=read("S1 0 0 000000000000",idx)
+    local data=read("S1 0 0 "..string.rep("000",native and 12 or 4),idx,native)
     if idx then
         for seq=0,1 do
-            local file=filename(idx,seq)
-            local p=love.filesystem.isFile(file) and read(love.filesystem.read(file),idx)
+            local file=filename(idx,seq,native)
+            local p=love.filesystem.isFile(file) and read(love.filesystem.read(file),idx,native)
             if p and p.seq>data.seq then data=p end
         end
     end
@@ -6544,8 +6604,8 @@ function M.save(p)
     local n=p.seq+1
     local bytes="S1 "..n.." "..p.pick.." "
     for _,a in ipairs(p) do bytes=bytes..a.xp..a.path..a.tier end
-    local file=filename(p.slot,n)
-    if not read(bytes,p.slot) or not love.filesystem.write(file,bytes) or love.filesystem.read(file)~=bytes then return false end
+    local file=filename(p.slot,n,p.native)
+    if not read(bytes,p.slot,p.native) or not love.filesystem.write(file,bytes) or love.filesystem.read(file)~=bytes then return false end
     p.seq=n
     return true
 end
@@ -6603,6 +6663,7 @@ local function heal(R,c,e,n)
     fx(R,c,e.pos,nil,18)
     return true
 end
+M.tools={nearby=nearby,hit=hit,fx=fx,heal=heal,point=point,target=target,d2=d2,living=living}
 local function summon(R,c,anchor)
     c.guards={}
     for i=1,2 do
@@ -6901,10 +6962,11 @@ local function icon(R,k,x,y,size,clock)
 end
 function M.action(R,v,act)
     if type(act)=="number" then v.k=act v.error=nil v.info=nil return end
-    local p,k=v.deck,v.k
+    local old=v.k and v.k>4
+    local p,k=old and v.schools or v.deck,old and v.k-4 or v.k
     if not k or p.slot~=R.pack.career.slot() then return end
     local a=p[k]
-    if act=="equip" then p.pick=p.pick==k and 0 or k
+    if act=="equip" and not old then p.pick=p.pick==k and 0 or k
     elseif act=="reset" then a.path=0 a.tier=0
     elseif act:sub(1,1)=="r" then
         local path,tier=tonumber(act:sub(2,2)),tonumber(act:sub(3,3))
@@ -6914,7 +6976,9 @@ function M.action(R,v,act)
         a.path=path a.tier=tier
     else return end
     v.info=nil v.error=not R.pack.spells.save(p)
-    if v.error then v.deck=R.pack.spells.load(R) end
+    if v.error then
+        if old then v.schools=R.pack.legacy.load(R) else v.deck=R.pack.spells.load(R) end
+    end
 end
 function M.room(R,v)
     local sk=R.pack.ui.skin
@@ -6944,20 +7008,46 @@ function M.room(R,v)
         end
     end
     local k=v.k
+    local old=k and k>4
+    local current=old and k-4 or v.focus or 1
+    local show=box(4+current,-164,301,328,53)
+    panel(-164,301,328,53,old and slate or wood,show and cream or gold)
+    text(f,"Школы заклинаний",-1,306,20,gold,300)
+    text(b,R.pack.legacy.book[current].name,-1,330,14,cream,305)
     if not k then return end
-    local a,card=p[k],R.pack.spells.book[k]
+    if old then k=current p=v.schools end
+    local a,card=p[k],(old and R.pack.legacy or R.pack.spells).book[k]
     box("shield",-349,-99,698,374)
     panel(-349,-99,698,374,wood,silver)
     panel(-341,-90,242,355,ink)
     text(f,card.name,-220,-81,23,gold,222)
+    if old then
+        local pal=R.pack.art.palette[card.style]
+        for j=-1,1,2 do
+            local x=-220+j*85
+            local hot=box(5+(k-1+j)%12,x-21,-18,42,45)
+            panel(x-21,-18,42,45,slate,hot and gold or silver)
+            g.setColor(cream) g.setLineWidth(4)
+            g.line(x-j*4,-5,x+j*5,4,x-j*4,13)
+        end
+        for j=-1,1,2 do
+            local x=-220+j*22
+            g.setColor(pal[1]) g.polygon("fill",-220,-23,x,-33,x+j*17,-28,x+j*17,23,x,19,-220,27)
+            g.setColor(gold) g.setLineWidth(3) g.polygon("line",-220,-23,x,-33,x+j*17,-28,x+j*17,23,x,19,-220,27)
+            for n=1,3 do g.setColor(cream) g.line(x-j*10,-17+n*8,x+j*7,-20+n*8) end
+        end
+        text(b,k.." / 12",-220,40,16,jade,215)
+        wrap(b,"Эффект срабатывает вместе с заклинанием. Радиус 125. Без прицела центр у первого живого героя.",-220,68,216,15,cream,6)
+    else
     icon(R,k,-220,2,106,clock)
     text(b,"Откат  "..card.cd.." с    ·    Радиус  "..card.r,-220,59,16,jade,217)
     wrap(b,card.body,-220,84,216,16,cream,5)
+    end
     text(b,"Опыт   "..a.xp.." / 5",-220,168,16,cream,210)
     for j=1,5 do sk.shape(-318+(j-1)*40,191,37,8,j<=a.xp and {90,208,251} or slate,2) end
-    local equip=box("equip",-329,209,218,45)
+    local equip=box(old and "back" or "equip",-329,209,218,45)
     panel(-329,209,218,45,p.pick==k and slate or {46,100,64},equip and cream or gold)
-    text(f,p.pick==k and "Убрать из набора" or "Взять в бой",-220,218,22,cream,200)
+    text(f,old and "К выбору" or p.pick==k and "Убрать из набора" or "Взять в бой",-220,218,22,cream,200)
     text(f,"Две школы",-81,-81,25,gold,200,true)
     local hover=box("reset",170,-86,117,34)
     panel(170,-86,117,34,slate,hover and gold or silver)
@@ -6984,7 +7074,7 @@ function M.room(R,v)
         g.polygon("fill",l+98,91,l+110,91,l+104,100)
     end
     text(b,v.error and "Не удалось записать выбор" or v.info or "За успешное применение +1 опыта",122,218,16,gold,410)
-    text(b,"Дополнительное место    ·    ЛКМ или D в бою",122,241,15,cream,410)
+    text(b,old and "Выбор и базовые улучшения остались в списке" or "Дополнительное место    ·    ЛКМ или D в бою",122,241,15,cream,410)
 end
 local function rect(R,w,h)
     local gui=R.game.game_gui
@@ -7074,7 +7164,306 @@ return M
 
 end)()
 
-local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","career","workshop","roster","spells","grimoire","ui"}
+R.pack.legacy=(function()
+-- Native spells keep their own equipment, targeting, levels and cooldowns.
+local M={}
+local min,max=math.min,math.max
+local function card(id,name,style,a,b,c,d,e,f,g,h)
+    return {id=id,name=name,style=style,{{a,b},{c,d}},{{e,f},{g,h}}}
+end
+M.book={
+ card("reinforcements","Подкрепление","rock",
+ "Перевязка","Через 2 с до трёх бойцов в круге лечатся на 18 ОЗ.","Сомкнуть строй","На 5-й секунде лечение повторяется у самого раненого.",
+ "Засада","Через 2 с до трёх врагов получают по 16 урона.","Перехват","Удерживаемые цели получают ещё 18 чистого урона."),
+ card("rain_of_fire","Огненный дождь","forge",
+ "Угли","Через 3 и 5 с обжигают до пяти врагов на 14.","Горячий след","Третий залп на 7-й секунде следует за уцелевшей целью.",
+ "Клеймо","Через 4 с сильнейший теряет ещё треть потерянных ОЗ, до 120.","Детонация","Если цель погибла, взрыв ранит до четырёх соседей на 38."),
+ card("royal_edict","Королевский указ","rock",
+ "Защита короны","Самый раненый в круге лечится на 45 ОЗ.","Свита","Через 2 с вокруг него до четырёх союзников лечатся на 24.",
+ "Вызов","По сильнейшему врагу проходит 50 чистого урона.","Поединок","Через 3 с второй удар на 70, если цель ещё в круге."),
+ card("teleportation_sigil","Печать телепортации","jay",
+ "Разрыв","Через 2 с до четырёх врагов в точке каста теряют 22 ОЗ.","Второй разлом","На 5-й секунде разрыв повторяется у ближайшего врага.",
+ "Проводник","Метка следует за раненым союзником и через 2 с лечит на 52.","Дорожная пыль","При лечении до трёх врагов рядом получают по 34 урона."),
+ card("regeneration_circle","Дикий мудрец","fern",
+ "Кора","Через 4 с до пяти бойцов возвращают потерянные ОЗ, до 50.","Годовые кольца","Через 7 с вторая проверка по исходной отметке.",
+ "Шиповник","Через 2 с за каждого бойца до пяти шипов бьют по 19.","Семена","Через 5 с повторяет залп от самого раненого бойца."),
+ card("musketeers","Элитные мушкетёры","forge",
+ "Картечь","Через 1 с до пяти врагов получают по 20 физического урона.","Второй ряд","Через 3 с залп повторяется за ближайшей целью.",
+ "Охотник","Через 2 с 75 чистого урона по самой крепкой цели.","Смена цели","При гибели жертвы выстрел переходит на следующую."),
+ card("sheepmorph","Овцевание","fern",
+ "Отбившийся","Через 2 с самый дальний в круге получает 64 урона.","Пастуший пёс","Если рядом с ним никого нет, ещё 65 чистого урона.",
+ "Переполох","Через 1 с бьёт до шести целей на 15.","Стадо","При четырёх попаданиях через 2 с бьёт снова в том же месте."),
+ card("soaring_shop","Гномья лавка","jay",
+ "Аптечка","Через 1 с лечит до двух самых раненых на 40 ОЗ.","Запасной ящик","Через 5 с аптечка падает у союзника с наименьшей долей ОЗ.",
+ "Порох","Через 3 с до трёх врагов получают по 32 физического урона.","Страховка","Если промахнулся, через 2 с срабатывает на ближайшей цели."),
+ card("regson","Смертный приговор","jay",
+ "Наследство","Если слабейшая цель пала за 3 с, до трёх бойцов лечатся на 36.","Расплата","Если выжила, получает 92 чистого урона.",
+ "Лезвия","Через 1 с до трёх целей с малой долей ОЗ теряют по 28.","Добивание","Каждая из них ниже трети ОЗ получает ещё 34 чистого урона."),
+ card("thunder_zapper","Грозовой разрядчик","gale",
+ "Дуга","Разряд на 24 скачет между четырьмя соседями без повторов.","Заземление","Последняя цель замыкает круг ударом на 46 чистого урона.",
+ "Конденсатор","Через 2 и 4 с разряд на 40 бьёт самого крепкого в круге.","Перегрузка","Повторное попадание в ту же цель бьёт ещё на 54."),
+ card("wintersongs_wrath","Леденящий гнев","gale",
+ "Ледоход","Через 2 с до четырёх врагов получают по 22 урона.","Трещина","Через 4 с удар повторяется у самой далёкой цели.",
+ "Иней","Через 3 с до пяти врагов из исходной группы в круге теряют по 24.","Хрупкость","Каждый оставшийся в круге теряет ещё 22 чистого урона."),
+ card("aspect_of_sol","Воплощённый светом","forge",
+ "Рассвет","Через 1 с лечит до четырёх бойцов на 24 ОЗ.","Полдень","За каждого вылеченного луч бьёт врага на 26.",
+ "Затмение","Через 2 с до трёх врагов теряют по 34 ОЗ.","Закат","За каждого задетого слабейший союзник получает 25 ОЗ.")
+}
+local index={}
+for i,v in ipairs(M.book) do index[v.id]=i end
+M.index=index
+function M.load(R) return R.pack.spells.load(R,true) end
+
+local function apply(R,c)
+    local A=R.pack.spells.tools
+    local p=c.pos
+    local function enemies(q,r,weak) return A.nearby(R,q or p,r or 125,false,weak) end
+    local function friends(q,r) return A.nearby(R,q or p,r or 125,true,true) end
+    local function strong(q)
+        local best
+        for _,e in ipairs(enemies(q)) do
+            if not best or e.health.hp>best.health.hp then best=e end
+        end
+        return best
+    end
+    local function later(t,f)
+        local list=R.schools.pending
+        list[#list+1]={at=R.time+t,run=f}
+    end
+    local function fire(e,n,q,kind) if e then A.hit(R,c,e,n,q or p,kind) end end
+    local function volley(q,cap,n,kind)
+        local list=enemies(q)
+        for i=1,min(#list,cap) do fire(list[i],n,q,kind) end
+        return min(#list,cap),list[1]
+    end
+    local function heal(q,cap,n)
+        local list=friends(q)
+        local count=0
+        for i=1,min(#list,cap) do if A.heal(R,c,list[i],n) then count=count+1 end end
+        return count
+    end
+    local function at(e) return e and A.living(R,e) and e.pos or p end
+    local k,first,top=c.id,c.path==1,c.tier==2
+    A.fx(R,c,p,nil,125)
+    if k==1 then
+        later(2,function()
+            if first then heal(p,3,18) return end
+            local list=enemies()
+            for i=1,min(3,#list) do
+                local e=list[i]
+                fire(e,16)
+                if top then
+                    for _,u in ipairs(friends(e.pos,100)) do
+                        if u.soldier and u.soldier.target_id==e.id then fire(e,18,p,DAMAGE_TRUE) break end
+                    end
+                end
+            end
+        end)
+        if top and first then later(5,function() heal(at(friends()[1]),3,18) end) end
+    elseif k==2 and first then
+        local e=enemies()[1]
+        local function burn() volley(p,5,14) end
+        later(3,burn) later(5,burn)
+        if top then later(7,function() volley(at(e),5,14) end) end
+    elseif k==2 then
+        local e=strong()
+        if not e then return end
+        local hp,q=e.health.hp,A.point(e.pos)
+        later(4,function()
+            if A.target(R,e) then fire(e,min(120,(hp-e.health.hp)/3))
+            elseif top and (e.health.dead or e.health.hp<=0) then volley(q,4,38) end
+        end)
+    elseif k==3 and first then
+        local e=friends()[1]
+        heal(p,1,45)
+        if top then later(2,function() heal(at(e),4,24) end) end
+    elseif k==3 then
+        local e=strong()
+        fire(e,50,p,DAMAGE_TRUE)
+        if top and e then later(3,function() if A.d2(p,at(e))<=125^2 then fire(e,70) end end) end
+    elseif k==4 and first then
+        later(2,function() volley(p,4,22) end)
+        if top then later(5,function() volley(at(enemies(p,220)[1]),4,22) end) end
+    elseif k==4 then
+        local e=friends()[1]
+        later(2,function()
+            if e and A.heal(R,c,e,52) and top then volley(e.pos,3,34) end
+        end)
+    elseif k==5 and first then
+        local mark={}
+        for i,e in ipairs(friends()) do if i<=5 then mark[e]=e.health.hp end end
+        local function rewind()
+            for e,hp in pairs(mark) do A.heal(R,c,e,min(50,hp-e.health.hp)) end
+        end
+        later(4,rewind) if top then later(7,rewind) end
+    elseif k==5 then
+        local function thorns(q)
+            local targets=enemies(q)
+            if #targets==0 then return end
+            for i=1,min(#friends(q),5) do fire(targets[1+(i-1)%#targets],19,q) end
+        end
+        later(2,function() thorns(p) end)
+        if top then later(5,function() thorns(at(friends()[1])) end) end
+    elseif k==6 and first then
+        later(1,function() volley(p,5,20,DAMAGE_PHYSICAL) end)
+        if top then later(3,function()
+            local q=at(enemies()[1])
+            volley({x=2*q.x-p.x,y=2*q.y-p.y},5,20,DAMAGE_PHYSICAL)
+        end) end
+    elseif k==6 then
+        local e=strong()
+        later(2,function()
+            if top and e and (e.health.dead or e.health.hp<=0) then e=strong() end
+            fire(e,75,p,DAMAGE_TRUE)
+        end)
+    elseif k==7 and first then
+        later(2,function()
+            local list=enemies()
+            local e=list[#list]
+            fire(e,64)
+            if e and top and #enemies(e.pos,66)==1 then fire(e,65,p,DAMAGE_TRUE) end
+        end)
+    elseif k==7 then
+        later(1,function()
+            if volley(p,6,15)>=4 and top then later(2,function() volley(p,6,15) end) end
+        end)
+    elseif k==8 and first then
+        later(1,function() heal(p,2,40) end)
+        if top then later(5,function() heal(at(friends(p,280)[1]),2,40) end) end
+    elseif k==8 then
+        later(3,function()
+            if volley(p,3,32,DAMAGE_PHYSICAL)==0 and top then
+                later(2,function() volley(at(enemies(p,280)[1]),3,32,DAMAGE_PHYSICAL) end)
+            end
+        end)
+    elseif k==9 and first then
+        local e=enemies(p,125,true)[1]
+        if e then later(3,function()
+            if e.health.dead or e.health.hp<=0 then heal(p,3,36)
+            elseif top then fire(e,92,p,DAMAGE_TRUE) end
+        end) end
+    elseif k==9 then
+        later(1,function()
+            local list=enemies(p,125,true)
+            for i=1,min(#list,3) do
+                local e=list[i]
+                fire(e,28)
+                if top and e.health.hp*3<e.health.hp_max then fire(e,34,p,DAMAGE_TRUE) end
+            end
+        end)
+    elseif k==10 and first then
+        local seen,q,last={},p
+        for i=1,4 do
+            local nextTarget
+            for _,e in ipairs(enemies(q,i==1 and 125 or 85)) do if not seen[e] then nextTarget=e break end end
+            if not nextTarget then break end
+            fire(nextTarget,24,q)
+            seen[nextTarget],last,q=true,nextTarget,nextTarget.pos
+        end
+        if top then fire(last,46,p,DAMAGE_TRUE) end
+    elseif k==10 then
+        local last
+        local function arc()
+            local e=strong()
+            fire(e,40)
+            if top and last==e then fire(e,54) end
+            last=e
+        end
+        later(2,arc) later(4,arc)
+    elseif k==11 and first then
+        later(2,function() volley(p,4,22) end)
+        if top then later(4,function()
+            local list=enemies()
+            volley(at(list[#list]),4,22)
+        end) end
+    elseif k==11 then
+        local list=enemies()
+        later(3,function()
+            for i=1,min(#list,5) do
+                local e=list[i]
+                if A.target(R,e) and A.d2(e.pos,p)<=125^2 then
+                    fire(e,24)
+                    if top then fire(e,22,p,DAMAGE_TRUE) end
+                end
+            end
+        end)
+    elseif k==12 and first then
+        later(1,function()
+            local n=heal(p,4,24)
+            if top then for i=1,n do fire(enemies()[1],26) end end
+        end)
+    elseif k==12 then
+        later(2,function()
+            local n=volley(p,3,34)
+            if top then heal(p,1,25*n) end
+        end)
+    end
+end
+M.apply=apply
+function M.start(R)
+    R.schools={data=M.load(R),pending={},buttons={},casts=0,aim={}}
+end
+function M.aim(R,game,x,y)
+    local gui=game.game_gui
+    local i=tonumber((gui.mode or ""):match("^POWER_(%d+)"))
+    if not i or game.store.paused then return end
+    local ctx=battle_point(game,x,y)
+    if not ctx then return end
+    local u,v=gui:s2g(ctx)
+    R.schools.aim[i]={x=u,y=v,ts=R.time}
+end
+local function origin(R,i)
+    local p=R.schools.aim[i]
+    R.schools.aim[i]=nil
+    if p and R.time-p.ts<=1 then return p end
+    local best
+    for _,e in pairs(R.battle.entities) do
+        if e.hero and e.pos and R.heroes.is_ally(e) and (not best or e.id<best.id) then best=e end
+    end
+    return best and best.pos
+end
+local function activate(R,i,k)
+    local s=R.schools
+    local a=s.data[k]
+    local p=origin(R,i)
+    s.casts=s.casts+1
+    if a.xp<5 and s.data.slot and s.data.slot==R.pack.career.slot() then
+        a.xp=a.xp+1
+        if not R.pack.spells.save(s.data) then a.xp=a.xp-1 R.log("schools: save failed") end
+    end
+    if a.tier==0 or not p then return end
+    local c={pos=R.pack.spells.tools.point(p),id=k,path=a.path,tier=a.tier,card=M.book[k],hits=0,healed=0}
+    s.last=c
+    apply(R,c)
+end
+function M.tick(R,game,dt)
+    local s=R.schools
+    if not s or game.store.paused then return end
+    local gui=game.game_gui
+    for i,name in ipairs(game.store.selected_powers or {}) do
+        local k=index[name]
+        if k then
+            local prev=s.buttons[i]
+            local b=prev and prev.button or gui.window:ci("power_button_"..i)
+            if b and b.power_name==name then
+                if not prev then prev={button=b} s.buttons[i]=prev end
+                local used=prev.ready and b.mode=="cooldown"
+                if b.mode=="unlocked" or b.mode=="default" then prev.ready=true
+                elseif b.mode=="cooldown" or b.mode=="locked" then prev.ready=false end
+                if used then activate(R,i,k) end
+            else s.buttons[i]=nil end
+        end
+    end
+    for i=#s.pending,1,-1 do
+        local entry=s.pending[i]
+        if entry.at<=R.time then table.remove(s.pending,i) entry.run() end
+    end
+end
+return M
+
+end)()
+
+local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","career","workshop","roster","spells","grimoire","legacy","ui"}
 local function setup(game)
     R.game=game
     for _,k in ipairs(parts) do
@@ -7146,6 +7535,9 @@ local function start(game)
             if not touch and R.pack.ui and call("ui.press",R.pack.ui.press,R,game,x,y,b) then
                 R.buttons[b]=true
                 return
+            end
+            if b==1 and R.battle==game.store then
+                call("legacy.aim",R.pack.legacy.aim,R,game,x,y)
             end
             return press(self,x,y,b,touch,...)
         end

@@ -22,7 +22,7 @@ M.rates = {
     hero_gerald=.30, hero_rhodes=.29, hero_malik=.76, hero_connor=.55,
     hero_oni=.45, hero_princess=.50, hero_bolin=.70, hero_zefira=.70,
     hero_myriath=.76, hero_illiana=.68, hero_ignus=.52, hero_osnir=.40,
-    hero_ashbite=.26, hero_drakkan=.31, hero_faustus=.28
+    hero_ashbite=.22, hero_drakkan=.27, hero_faustus=.24
 }
 
 local function base_rate(e)
@@ -118,10 +118,13 @@ local function traits(store, e, states, allies, now)
         end
     elseif name == "hero_princess" then
         if s.target and s.wound and now-s.wound <= .5 and dist2(e,s.target)<=94^2 then
-            strike(store,e,s,s.target,now,6,1)
+            strike(store,e,s,s.target,now,4,1)
         end
     elseif name == "hero_ignus" then
         if not s.target and s.blocked and now-s.blocked <= 2 then s.rate = s.rate+.60 end
+        if block>=2 and dist2(e,s.target)<=94^2 and hp<.6 then
+            strike(store,e,s,s.target,now,5,1.1)
+        end
     elseif name == "hero_zefira" then
         if e.pos then
             if not s.anchorX then s.anchorX,s.anchorY = e.pos.x,e.pos.y end
@@ -138,7 +141,7 @@ local function traits(store, e, states, allies, now)
             if e ~= other and t.active then
                 local d = dist2(e,other)
                 local kind = other.template_name or ""
-                if name=="hero_bolin" and t.target and now-t.since >= 2 then
+                if name=="hero_bolin" and t.target and now-t.since >= 1 then
                     local distance = dist2(e,t.target)
                     if distance >= 70^2 and distance <= 200^2 and
                        (distance < best or distance == best and t.target.id < focus.id) then
@@ -151,6 +154,9 @@ local function traits(store, e, states, allies, now)
                     assist(t,.55)
                 elseif name=="hero_myriath" and d<=130^2 and kind:find("^soldier_myriath_") then
                     assist(t,.95)
+                    if t.target and dist2(e,t.target)<best and dist2(e,t.target)<=175^2 then
+                        focus,best=t.target,dist2(e,t.target)
+                    end
                     paired = true
                 elseif name=="hero_drakkan" and d<=160^2 and kind=="soldier_drakkan_clone" then
                     assist(t,.55)
@@ -170,7 +176,7 @@ local function traits(store, e, states, allies, now)
             local bonus = name=="hero_myriath" and .75 or name=="hero_illiana" and .45 or .20
             s.rate = s.rate + bonus
         end
-        if focus then strike(store,e,s,focus,now,5,1.25) end
+        if focus then strike(store,e,s,focus,now,name=="hero_myriath" and 5 or 4,name=="hero_myriath" and .85 or 1.25) end
     end
 end
 
@@ -204,6 +210,7 @@ function M.tick(R, game, dt)
     local now = store.tick_ts or q.now
     local allies, states = {}, q.states
     for _,e in pairs(store.entities) do
+        if e.enemy and R.pressure then R.pack.levels.spawn(R,e) end
         -- Disable only natural enemy recovery. Keep spell healing and unit scripts intact.
         if e.regen and type(e.regen.health)=="number" and e.regen.health~=0 then
             local owner=e.aura and e.ignore_base_regen and game.store.entities[e.aura.source_id]
@@ -213,6 +220,11 @@ function M.tick(R, game, dt)
             local s = states[e] or {bank=0}
             states[e],allies[#allies+1] = s,e
             observe(store,e,s,now)
+            if s.target and not e.hero and e.soldier and now-s.since>=2 then
+                local owner=store.entities[e.soldier.tower_id]
+                local group=owner and owner.tower and owner.tower.type
+                if group=="knights" or group=="elven_barrack" then assist(s,.28) end
+            end
         else
             states[e]=nil
         end

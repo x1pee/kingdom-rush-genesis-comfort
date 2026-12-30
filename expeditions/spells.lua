@@ -30,12 +30,12 @@ M.book={
      {{"Копьемёт","Каждый страж раз в 2 с бросает копьё на 16 физического урона."},
       {"Навылет","Копьё пробивает цель и ранит ещё до двух врагов за ней."}}}
 }
-local function filename(slot,seq) return "Spellbook-"..slot.."-"..(seq%2)..".txt" end
-local function read(raw,slot)
+local function filename(slot,seq,native) return (native and "Schools-" or "Spellbook-")..slot.."-"..(seq%2)..".txt" end
+local function read(raw,slot,native)
     if not raw or #raw>128 then return end
     local n,k,body=raw:match("^S1 (%d+) ([0-4]) (%d+)$")
-    if not n or #n>10 or #body~=12 then return end
-    local data={slot=slot,seq=tonumber(n),pick=tonumber(k)}
+    if not n or #n>10 or #body~=(native and 36 or 12) then return end
+    local data={native=native,slot=slot,seq=tonumber(n),pick=tonumber(k)}
     for x,b,t in body:gmatch("(%d)(%d)(%d)") do
         x,b,t=tonumber(x),tonumber(b),tonumber(t)
         if x>5 or b>2 or t>2 or (b==0)~=(t==0) or (t==1 and x<2) or (t==2 and x<5) then return end
@@ -43,13 +43,13 @@ local function read(raw,slot)
     end
     return data
 end
-function M.load(R)
+function M.load(R,native)
     local idx=R.pack.career.slot()
-    local data=read("S1 0 0 000000000000",idx)
+    local data=read("S1 0 0 "..string.rep("000",native and 12 or 4),idx,native)
     if idx then
         for seq=0,1 do
-            local file=filename(idx,seq)
-            local p=love.filesystem.isFile(file) and read(love.filesystem.read(file),idx)
+            local file=filename(idx,seq,native)
+            local p=love.filesystem.isFile(file) and read(love.filesystem.read(file),idx,native)
             if p and p.seq>data.seq then data=p end
         end
     end
@@ -60,8 +60,8 @@ function M.save(p)
     local n=p.seq+1
     local bytes="S1 "..n.." "..p.pick.." "
     for _,a in ipairs(p) do bytes=bytes..a.xp..a.path..a.tier end
-    local file=filename(p.slot,n)
-    if not read(bytes,p.slot) or not love.filesystem.write(file,bytes) or love.filesystem.read(file)~=bytes then return false end
+    local file=filename(p.slot,n,p.native)
+    if not read(bytes,p.slot,p.native) or not love.filesystem.write(file,bytes) or love.filesystem.read(file)~=bytes then return false end
     p.seq=n
     return true
 end
@@ -119,6 +119,7 @@ local function heal(R,c,e,n)
     fx(R,c,e.pos,nil,18)
     return true
 end
+M.tools={nearby=nearby,hit=hit,fx=fx,heal=heal,point=point,target=target,d2=d2,living=living}
 local function summon(R,c,anchor)
     c.guards={}
     for i=1,2 do

@@ -453,6 +453,9 @@ local function scan(s,st)
                 g.key,g.rank,g.squad,g.group=pick.key,pick.rank,{},group
                 g.range=min(360,tonumber(e.attacks and e.attacks.range) or fallbackRange[group])
                 g.power=power[lvl]
+                if name=="tree" or name=="miners" or name=="culverine" then
+                    g.power=g.power+lvl
+                end
                 g.height=(group=="guard" and 37 or group=="siege" and 43 or 54)+(lvl-1)*4
                 g.origin=e.pos
                 g.name=name

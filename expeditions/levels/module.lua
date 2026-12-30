@@ -412,5 +412,45 @@ function M.install(R)
  end
  W._remaster_director=true
 end
-function M.start(R,game) end
+local high={[1]=true,[2]=true,[3]=true,[9]=true,[10]=true,[15]=true}
+local tight={[5]=true,[6]=true,[7]=true,[8]=true,[11]=true,[12]=true,[13]=true,[19]=true,[21]=true,[23]=true,[24]=true}
+local pressure={{0,1,2,3},{1,3,5,7},{2,5,8,11},{3,6,10,14}}
+-- Only the 22 clean finishes in the first tier-four batch get a tougher light screen.
+local vanguard={[1]=true,[2]=true,[3]=true,[4]=true,[5]=true,[6]=true,[9]=true,
+ [14]=true,[15]=true,[17]=true,[18]=true,[19]=true,[20]=true,[22]=true}
+function M.percent(mode,id,d)
+ if mode=="base" or not profiles[id] then return 0 end
+ local alt=mode=="mission" and missions[id] or mode=="frontier" and (id==3 or id==6)
+ return pressure[alt and 4 or tight[id] and 1 or high[id] and 3 or 2][d] or 0
+end
+function M.reserve(hp,pct,screen)
+ if hp<10 or hp>1500 then return 0 end
+ if screen and hp<=250 then pct=pct+16 end
+ return math.floor(hp*pct/100+.5)
+end
+function M.screen(mode,id,d)
+ if d~=4 or mode=="base" then return false end
+ if mode=="mission" and missions[id] then return id~=23 end
+ if mode=="frontier" and (id==3 or id==6) then return true end
+ return vanguard[id] or false
+end
+function M.start(R,game)
+ local s=game.store
+ local mode=R.frontier and "frontier" or R.mission and "mission" or "campaign"
+ R.pressure=s.level_mode==GAME_MODE_CAMPAIGN and M.percent(mode,s.level_idx,s.level_difficulty) or 0
+ R.screen=s.level_mode==GAME_MODE_CAMPAIGN and M.screen(mode,s.level_idx,s.level_difficulty)
+ R.reinforced=0
+end
+function M.spawn(R,e)
+ if e._expReserve or R.pressure==0 or not e.nav_path or e.hero or e.soldier or e.boss or e.enemy.boss then return end
+ local h=e.health
+ if not h or h.dead or not h.hp_max or not h.hp or h.hp<=0 then return end
+ e._expReserve=true
+ local bonus=M.reserve(h.hp_max,R.pressure,R.screen)
+ if bonus>0 then
+  h.hp=h.hp+math.floor(bonus*h.hp/h.hp_max)
+  h.hp_max=h.hp_max+bonus
+  R.reinforced=R.reinforced+1
+ end
+end
 return M

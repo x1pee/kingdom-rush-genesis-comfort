@@ -43,6 +43,19 @@ qa.mkdir()
 try:
     shutil.copyfile(candidate,qa/(module+'.lua'))
     for f in profile.glob('slot_*.lua'):shutil.copyfile(f,qa/f.name)
+    # Optional test loadout in the disposable copy only. Never write into a player's slot.
+    group=re.search(r'SchoolSet([1-4])',run_id)
+    if group and sys.argv[2]=='tests/native_cast':
+        assert qa.parent==profile.parent and qa.name.startswith('GenesisRQA_')
+        positions=re.findall(r'card\("([a-z_]+)",',(root/'legacy.lua').read_text('utf8'))
+        assert len(positions)==12
+        pos=3*(int(group[1])-1)
+        file=qa/'slot_1.lua'
+        data=file.read_text('utf-8-sig')
+        selection=''.join(f'[{i+1}] = "{power}";' for i,power in enumerate(positions[pos:pos+3]))
+        data,n=re.subn(r'(\["powers"\]\s*=\s*\{\s*\["selected"\]\s*=\s*\{)[^}]*',lambda m:m[1]+selection,data)
+        assert n==1
+        file.write_text(data,encoding='utf8')
     s=(profile/'settings.lua').read_text('utf-8-sig')
     s=re.sub(r'(\["volume_(fx|music)"\]\s*=\s*)[^;]+;',r'\g<1>0;',s)
     assert all(('"volume_'+k+'"] = 0;') in s for k in ('music','fx'))

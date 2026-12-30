@@ -17,6 +17,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("game_dir", type=Path)
 parser.add_argument("--write", action="store_true", help="replace levels.csv and risk.csv next to this script")
 parser.add_argument("--difficulty", type=int, choices=range(1,5), default=2, help="Difficulty for a fresh read-only comparison")
+parser.add_argument("--prior",action="store_true",help="Model the same waves without the 0.6 reserve")
+parser.add_argument("--export",type=Path,help="Write comparison totals, all scenarios")
 args = parser.parse_args()
 if args.write and args.difficulty!=2: parser.error("The original report uses difficulty 2")
 g = args.game_dir.resolve()
@@ -91,10 +93,26 @@ store={level_name='level03',level_idx=3,level_mode=1}
 
 z.close()
 
-run('difficulty='+str(args.difficulty))
+run('difficulty='+str(args.difficulty)+'; prior='+str(args.prior).lower())
 raw = run(r'''
 local M=assert(loadstring(modsrc))()
 local roads=assert(loadstring(roadsrc))()
+do
+ local ctx={pressure=10,screen=true,reinforced=0}
+ local e={enemy={},health={hp=50,hp_max=100},nav_path={pi=1}}
+ M.spawn(ctx,e) M.spawn(ctx,e)
+ assert(e.health.hp==63 and e.health.hp_max==126 and ctx.reinforced==1)
+ e._expReserve=nil e.boss=true M.spawn(ctx,e) assert(ctx.reinforced==1)
+ assert(M.reserve(1501,15,true)==0 and M.reserve(251,10,true)==25)
+ assert(M.reserve(250,10,true)==65 and M.reserve(250,10,false)==25)
+ assert(not M.screen("campaign",1,3) and not M.screen("mission",23,4))
+ local n=0
+ for i=1,24 do
+  if M.screen("campaign",i,4) then n=n+1 end
+  if M.missions()[i] and M.screen("mission",i,4) then n=n+1 end
+ end
+ assert(n+2==22)
+end
 
 local b=assert(loadstring(bal))()
 local title=assert(loadstring(titles))()
@@ -177,6 +195,7 @@ local function scan(id,mode)
       if id==3 and k=='dark_slayer' and s.pi==2 then health=math.max(health,math.floor(4050*(.8+.1*difficulty))); armor=math.min(armor,.65); bosses=bosses+1; assert(math.abs(t-19)<.01) end
       if id==6 and k=='troll_crusher' and s.pi==3 then health=math.max(health,math.floor(4850*(.8+.1*difficulty))); bosses=bosses+1; assert(math.abs(t-18)<.01) end
      end
+     if not prior then health=health+M.reserve(health,M.percent(mode,id,difficulty),M.screen(mode,id,difficulty)) end
      local regen=mode=='base' and unit.regeneration
      note('S',t,k,s.pi,span+1,health,armor,tier(unit.magic_armor) or 0,
        tier(unit.speed)*(difficulty==4 and 1.1 or 1),math.floor(tier(unit.gold)*(difficulty==1 and 1.2 or 1)+.5),regen and (tier(regen.health) or 0)/(tier(regen.cooldown) or 1) or 0)
@@ -334,7 +353,10 @@ for key,case in cases.items():
     if key[0]!='base':
         assert math.isfinite(stats[key]['risk']) and stats[key]['n']>0 and case['gold']>=0
 print("Difficulty",args.difficulty,"checked",len(levels)-1,"scenarios and",len(risks)-1,"waves")
-if args.difficulty!=2: raise SystemExit(0)
+if args.export:
+    with args.export.open('w',encoding='utf-8-sig',newline='') as f:
+        csv.writer(f,delimiter=';').writerows(levels)
+if args.difficulty!=2 or args.prior: raise SystemExit(0)
 for report,filename in [(levels,'levels.csv'),(risks,'risk.csv')]:
     if args.write:
         with (here/filename).open('w',encoding='utf-8-sig',newline='') as f:

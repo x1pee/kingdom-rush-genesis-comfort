@@ -7,7 +7,7 @@ from test_contracts import SETUP, run
 
 stub=SETUP.split("local M=(function()")[0].replace('nav_rally={}', 'info={},nav_rally={}')
 for key, path in [('arsenal','arsenal/module'),('fieldworks','fieldworks'),('career','career'),
-                  ('spells','spells'),('grimoire','grimoire')]:
+                  ('spells','spells'),('grimoire','grimoire'),('legacy','legacy')]:
     stub+=f'R.pack.{key}=(function()\n'+(ROOT/(path+'.lua')).read_text('utf-8-sig')+'\nend)()\n'
 script=r"""
 local A,M,U=R.pack.arsenal,R.pack.spells,R.pack.grimoire
@@ -106,6 +106,66 @@ p[1].xp=5 U.action(R,v,"r12") assert(p[1].tier==2)
 U.action(R,v,"reset") assert(p[1].tier==0 and p[1].xp==5)
 files["Spellbook-2-"..(p.seq%2)..".txt"]="incomplete"
 assert(M.load(R)[1].tier==2)
-return "PASS 4 base spells, 16 branch ranks, XP gates, reset, backup and profile slot isolation"
+local L=R.pack.legacy
+local s=L.load(R)
+local ui={schools=s,k=5}
+s[1].xp=2
+U.action(R,ui,"r21") assert(L.load(R)[1].path==2)
+U.action(R,ui,"r22") assert(L.load(R)[1].tier==1)
+s[1].xp=5 U.action(R,ui,"r22")
+assert(L.load(R)[1].tier==2)
+U.action(R,ui,"reset") assert(L.load(R)[1].tier==0 and L.load(R)[1].xp==5)
+assert(M.load(R).pick==1 and M.load(R)[1].tier==2)
+local total=0
+local function sample(i,path,tier,variant)
+    R.time=0 R.effects={} st.entities={} st.damage_queue={}
+    local function entity(id,x,foe,hp)
+        local e=make(id,x,foe,hp)
+        st.entities[id]=e return e
+    end
+    local h=entity(1,-15,false,50) h.hero={}
+    for j=2,5 do entity(j,-10+j,false,45+j).soldier.target_id=6 end
+    for j=6,11 do entity(j,(j-6)*14,true,160-(j-6)*25) end
+    local bad=entity(12,1,true,190) bad.health.ignore_damage=true
+    L.start(R)
+    local c={pos=vec(0,0),id=i,path=path,tier=tier,card=L.book[i],hits=0,healed=0}
+    if variant==2 then
+        for j=6,11 do st.entities[j].pos.x=225 end
+    elseif variant==3 then
+        for j=7,11 do st.entities[j].pos.x=225 end
+    end
+    L.apply(R,c)
+    for j=1,5 do st.entities[j].health.hp=10 end
+    if variant==1 then
+        for _,id in ipairs({6,11}) do st.entities[id].health.hp=0 st.entities[id].health.dead=true end
+    else st.entities[6].health.hp=15 end
+    for t=1,8 do
+        R.time=t
+        if t==6 then h.health.hp=10 end
+        L.tick(R,game,1)
+    end
+    assert(#R.schools.pending==0)
+    local damage=0
+    for _,d in ipairs(st.damage_queue) do
+        assert(d.target_id>=6 and d.target_id<=11 and d.value>0)
+        damage=damage+d.value
+    end
+    assert(R.schools.casts==0)
+    return damage+c.healed
+end
+for i=1,12 do
+    for path=1,2 do
+        local low,high,changed=0,0,false
+        for variant=0,3 do
+            local a,b=sample(i,path,1,variant),sample(i,path,2,variant)
+            low=low+a high=high+b
+            if b>a then changed=true end
+        end
+        assert(low>0 and high>0 and changed,"ineffective school "..i.." / "..path)
+        total=total+1
+    end
+end
+assert(total==24)
+return "PASS 48 legacy ranks in 192 scenarios, 4 base spells, 16 branch ranks, XP gates, reset, backup and profile slot isolation"
 """
 print(run(Path(sys.argv[1]),stub+script))
