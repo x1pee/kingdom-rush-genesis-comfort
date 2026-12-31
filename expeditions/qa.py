@@ -74,7 +74,7 @@ try:
         options+=['-diff',str(diff)]
     if 'siege' in run_id: (qa/'Expeditions.txt').write_text('siege','ascii')
     if 'frontier' in run_id:
-        (qa/'Expeditions.txt').write_text('frontier','ascii')
+        (qa/'Expeditions.txt').write_text('frontierpass' if 'frontierpass' in run_id else 'frontier','ascii')
         shutil.copytree(root/'assets',qa/'assets')
     entry=[] if from_settings else ['-custom_script',probe]
     cmd=c.create_unicode_buffer(subprocess.list2cmdline([str(game),'-identity',name,*entry,*options]))

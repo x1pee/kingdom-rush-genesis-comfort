@@ -4,9 +4,9 @@ A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Tested with v3.00.0
 
 ## Expeditions beta
 
-[Download Expeditions 0.6.0 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.6.0.zip) · [Install and play](expeditions/README.md)
+[Download Expeditions 0.7.0 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.7.0.zip) · [Install and play](expeditions/README.md)
 
-An optional campaign overhaul with separate save profiles and a Russian interface. Version 0.6.0 adds a pair of upgrade paths for each of the 12 stock spells, revises combat recovery and scales enemy health by map and difficulty. The four extra spells retain their own paths. Extract the complete archive to install it. For the standalone Comfort mod, use the root Lua file and the steps below.
+An optional campaign overhaul with separate save profiles and a Russian interface. Version 0.7.0 adds a standalone map, four controllable companions, 16 squad orders and six enemy specializations. Each supported tower has five workshop slots. [Read the offline verification notes](expeditions/analysis/verification-070.md). Extract the complete archive to install it. For the standalone Comfort mod, use the root Lua file and the steps below.
 
 ## Installation
 

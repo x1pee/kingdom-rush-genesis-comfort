@@ -51,8 +51,10 @@ local function ready(R,game)
 end
 local function cards(R,game)
     local r={}
-    for _,k in ipairs({"company","arsenal","talents"}) do
-        for _,c in ipairs(R.pack[k].offers(R,game)) do r[#r+1]=c end
+    for _,k in ipairs({"company","banners","arsenal","talents"}) do
+        if R.pack[k] then
+            for _,c in ipairs(R.pack[k].offers(R,game)) do r[#r+1]=c end
+        end
     end
     R.ui.cards=r
     R.ui.page=min(R.ui.page,max(1,math.ceil(#r/4)))

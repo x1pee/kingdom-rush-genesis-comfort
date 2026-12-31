@@ -98,6 +98,11 @@ raw = run(r'''
 local M=assert(loadstring(modsrc))()
 local roads=assert(loadstring(roadsrc))()
 do
+ local rows={{name="spawn",wait_time=1},{name="spawn",wait_time=2},{name="spawn",wait_time=1},
+  {name="event",wait_time=7},{name="spawn",wait_time=1}}
+ M.cadence(rows,3,3)
+ assert(rows[1].wait_time<1 and math.abs(rows[1].wait_time+rows[2].wait_time+rows[3].wait_time-4)<.00001)
+ assert(rows[4].wait_time==7 and rows[5].wait_time==1)
  local ctx={pressure=10,screen=true,reinforced=0}
  local e={enemy={},health={hp=50,hp_max=100},nav_path={pi=1}}
  M.spawn(ctx,e) M.spawn(ctx,e)
@@ -130,7 +135,7 @@ local originals={}
 local function scan(id,mode)
  local namekey=string.format('level%02d',id)
  store.level_name=namekey;store.level_idx=id;store.level_mode=GAME_MODE_CAMPAIGN
- if mode=='frontier' then
+ if mode=='frontier' or mode=='pass' then
   local info=LU.load_level(store,namekey)
   local data=roads.data(id)
   assert(#info.nav_mesh==#data.holders)
@@ -148,7 +153,7 @@ local function scan(id,mode)
  end
  G:load(namekey)
  P:load(namekey,{left=-170,right=1194,bottom=0,top=768})
- if mode=='frontier' then
+ if mode=='frontier' or mode=='pass' then
   assert(#P.paths==3)
   for _,path in ipairs(P.paths) do
    for _,lane in ipairs(path) do
@@ -160,10 +165,22 @@ local function scan(id,mode)
  local name=title['LEVEL_'..id..'_TITLE']:gsub('^%d+%.%s*','')
  local concept=M.profiles()[id][3]
  if mode=='mission' then name=M.missions()[id].title;concept=M.missions()[id].body end
- if mode=='frontier' then
+ if mode=='frontier' or mode=='pass' then
   name=roads.data(id).title
   concept=id==3 and 'Три конвоя сходятся у хранилища. В финале на 19-й секунде с севера выходит тяжёлый рыцарь.' or
     'Вожди ускоряют колонны. В одиннадцатой волне с третьей дороги идёт ледяной великан, в финале нужен резерв на Стылого князя.'
+ end
+ if mode=='pass' then
+  concept='Два выхода, три колонны и развилка в центре. Резерв встречает второй удар на короткой дороге.'
+  local design=roads.data(3)
+  for _,p in ipairs(design.holders) do
+   for _,road in ipairs(design.paths) do
+    for _,q in ipairs(road) do
+     assert((p.x-q.x)^2+(p.y-q.y)^2>51^2,'pad close to road '..p.x..' '..p.y)
+    end
+   end
+  end
+  for _,p in ipairs(design.spawn) do assert(G:cell_type(p.x,p.y)==TERRAIN_LAND,'spawn off road '..p.x..' '..p.y) end
  end
  note('CASE',mode,id,name,W:initial_gold(),concept)
  local wave,t,spawns,bosses=0,0,0,0
@@ -172,7 +189,7 @@ local function scan(id,mode)
   if c.name~='spawn' then signature[#signature+1]=c.name..'/'..tostring(c.wait_time)..'/'..tostring(c.signal_name or c.event_name or c.wave_name or '') end
  end
  if mode=='base' then originals[id]=table.concat(signature,'|')
- elseif mode~='frontier' then assert(originals[id]==table.concat(signature,'|'),'script changed') end
+ elseif mode~='frontier' and mode~='pass' then assert(originals[id]==table.concat(signature,'|'),'script changed') end
  for _,c in ipairs(cmds) do
   if c.name=='manual_wave' then break end
   if c.name=='wave' then
@@ -191,11 +208,11 @@ local function scan(id,mode)
      assert(span>0)
      local health=tier(unit.hp)
      local armor=tier(unit.armor) or 0
-     if mode=='frontier' and wave==12 then
+     if (mode=='frontier' or mode=='pass') and wave==12 then
       if id==3 and k=='dark_slayer' and s.pi==2 then health=math.max(health,math.floor(4050*(.8+.1*difficulty))); armor=math.min(armor,.65); bosses=bosses+1; assert(math.abs(t-19)<.01) end
       if id==6 and k=='troll_crusher' and s.pi==3 then health=math.max(health,math.floor(4850*(.8+.1*difficulty))); bosses=bosses+1; assert(math.abs(t-18)<.01) end
      end
-     if not prior then health=health+M.reserve(health,M.percent(mode,id,difficulty),M.screen(mode,id,difficulty)) end
+     if not prior then health=health+M.reserve(health,M.percent(mode=="pass" and "frontier" or mode,id,difficulty),M.screen(mode=="pass" and "frontier" or mode,id,difficulty)) end
      local regen=mode=='base' and unit.regeneration
      note('S',t,k,s.pi,span+1,health,armor,tier(unit.magic_armor) or 0,
        tier(unit.speed)*(difficulty==4 and 1.1 or 1),math.floor(tier(unit.gold)*(difficulty==1 and 1.2 or 1)+.5),regen and (tier(regen.health) or 0)/(tier(regen.cooldown) or 1) or 0)
@@ -204,7 +221,7 @@ local function scan(id,mode)
    end
   end
  end
- assert(wave==(mode=='frontier' and 12 or #M.profiles()[id][1]))
+ assert(wave==((mode=='frontier' or mode=='pass') and 12 or #M.profiles()[id][1]))
  assert(spawns>0)
  if mode=="frontier" then assert(bosses==1) end
 end
@@ -226,6 +243,10 @@ for _,id in ipairs({3,6}) do
  local orig=assert(loadstring(fs[k]))()
  assert(#restored.paths[1][1]==#orig.paths[1][1])
 end
+roads.select_pass(true)
+scan(3,'pass')
+roads.select_pass(false)
+assert(not roads.data(3).pass)
 return table.concat(out,'\n')
 ''',ret=True)
 method('_close',None,P)(L)
@@ -250,7 +271,7 @@ for line in raw.splitlines():
         exposure = min(35, max(12, (int(count)-1)*7.5/speed * .72))
         work = (hp + min(8,exposure)*regen)/(1-.5*(a+ma))
         wave.append((float(t), float(t)+exposure, work, kind, int(pi), bounty, hp))
-assert Counter(k for k,i in cases) == {"base":24, "campaign":24, "mission":7, "frontier":2}
+assert Counter(k for k,i in cases) == {"base":24, "campaign":24, "mission":7, "frontier":2, "pass":1}
 
 def evaluate(case):
     budget = case['gold']
@@ -305,7 +326,7 @@ def grade(key):
 def decimal(n, digits=2):
     return f"{n:.{digits}f}".replace(".",",")
 
-labels = {'campaign':'Кампания', 'mission':'Отдельная миссия', 'frontier':'Новая карта'}
+labels = {'campaign':'Кампания', 'mission':'Отдельная миссия', 'frontier':'Новая карта','pass':'Перевал'}
 levels = [['Режим','Уровень','Название','Волн','Стартовое золото','Врагов до','Врагов после',
            'Типов до','Типов после','Маршрутов после','Пик за 10 с до','Пик за 10 с после',
            'Сложность до / 10','Сложность после / 10','Интерес до / 10','Интерес после / 10',
@@ -320,7 +341,7 @@ for key,s in stats.items():
         continue
     c = cases[key]
     earlier = ('base',i)
-    base = stats[earlier] if mode!='frontier' else None
+    base = stats[earlier] if mode not in ('frontier','pass') else None
     d1,f1 = grade(earlier) if base else ('','')
     d2,f2 = grade(key)
     head = [labels[mode], i, c['name']]
@@ -338,7 +359,7 @@ for key,s in stats.items():
         warning = ('Нужны дополнительные источники урона' if d['rate']>1.25 else
                    'Небольшой запас или дефицит' if d['rate']>=.85 else 'Есть расчётный запас')
         special = ''
-        if mode=='frontier' and n==12:
+        if mode in ('frontier','pass') and n==12:
             special = ('Литейщик, 4050 здоровья и не более 65% брони' if i==3 else 'Стылый князь, 4850 здоровья') + ', прорыв стоит 20 жизней'
         risks.append(row+[d['n'], d['paths'],d['kinds'],d['peak'],round(d['budget']),decimal(d['dps'],1),
                           decimal(before['rate']) if before else '',decimal(d['rate']),warning,special])
@@ -346,7 +367,7 @@ for key, data in stats.items():
     mode, i = key
     if args.difficulty==2 and mode in ('campaign','mission') and i in (9,10,12,13):
         assert data['risk'] >= stats['base',i]['risk'], f"Winter scenario under target: {key}"
-assert len(levels)==34
+assert len(levels)==35
 assert len(risks)==1+sum(len(c['waves']) for (mode,i),c in cases.items() if mode!='base')
 assert all(len(row)==len(report[0]) for report in (levels,risks) for row in report)
 for key,case in cases.items():

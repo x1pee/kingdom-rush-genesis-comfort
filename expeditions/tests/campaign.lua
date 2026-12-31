@@ -206,6 +206,7 @@ end
 local function play(game,R,d)
     local st=game.store
     assert(st.level_difficulty==d and st.level_mode==GAME_MODE_CAMPAIGN)
+    assert(R.pass==(id:match("frontierpass")~=nil))
     assert(R.frontier==(id:match("frontier")~=nil) and R.mission==(id:match("siege")~=nil))
     game:force_fps(30)
     local stage=st.level_idx

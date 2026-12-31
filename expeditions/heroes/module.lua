@@ -30,6 +30,7 @@ local function base_rate(e)
         return ({forge=.53,fern=.72,gale=.63,rock=.46,jay=.77})[e.expedition_role] or .6
     end
     if e.hero then return M.rates[e.template_name] or .55 end
+    if e.expedition_unit then return ({.76,1.04,.85,.92})[e.expedition_unit] or .90 end
     if e.reinforcement then return .90 end
     if e.soldier and e.soldier.tower_id then
         if e.ranged then return .58 end
@@ -49,7 +50,7 @@ local function latest(list, now, result)
 end
 
 local function live_enemy(e)
-    return e and e.enemy and not (e.hero or e.soldier or e.tower or flagged(e,F_FRIEND))
+    return e and e.enemy and not e.pending_removal and not (e.hero or e.soldier or e.tower or flagged(e,F_FRIEND))
         and e.health and not e.health.dead and (e.health.hp or 0)>0
 end
 
@@ -62,7 +63,7 @@ local function observe(store, e, state, now)
     local attack = latest(e.melee and e.melee.attacks, now, 0)
     attack = latest(e.ranged and e.ranged.attacks, now, attack)
     attack = latest(e.timed_attacks and e.timed_attacks.list, now, attack)
-    if e.expedition_role then attack=max(attack,e.expedition_strike or 0) end
+    if e.expedition_role or e.expedition_unit then attack=max(attack,e.expedition_strike or 0) end
     -- Snapshot pre-existing timestamps on spawn. Several skills start on cooldown.
     if state.hp then
         if (h.hp < state.hp and h.hp_max == state.hp_max) or
@@ -216,7 +217,7 @@ function M.tick(R, game, dt)
             local owner=e.aura and e.ignore_base_regen and game.store.entities[e.aura.source_id]
             if e.enemy or (owner and owner.enemy) then e.regen.health=0 end
         end
-        if M.is_ally(e) then
+        if not e.pending_removal and M.is_ally(e) then
             local s = states[e] or {bank=0}
             states[e],allies[#allies+1] = s,e
             observe(store,e,s,now)

@@ -4,13 +4,35 @@ local min,max,floor=math.min,math.max,math.floor
 local families={
     bow={"Стрелки","hunt","sky","fork","pick","rescue"},
     rune={"Магия","arc","drain","solo","spark","ward"},
-    siege={"Артиллерия","shell","crush","scatter","pick","flare"},
-    guard={"Казармы","aid","crush","rescue","ward","charge"},
+    siege={"Артиллерия","shell","crush","scatter","bore","flare"},
+    guard={"Казармы","aid","breakout","cover","triage","charge"},
     n={"Родник","dew","cascade","thorns","sanctuary","tide"},
     b={"Дозорная башня","skewer","falcon","pin","bounty","rear"},
     v={"Огненный маяк","kiln","wildfire","cinder","brand","comet"}
 }
+-- A signature replaces the opening order without removing the four later tools.
+local signatures={
+ ranger="fletch",ranger_kr1="fletch",owl="fletch",
+ crossbows="duet",sniper="duet",musketeer_kr1="duet",
+ sunray_master="lens",arcane_wizard_kr1="lens",
+ forger="exchange",light_priestess="exchange",sorcerer_kr1="exchange",
+ alchemist="bubbles",tesla_kr1="bubbles",culverine="salvo",bfg_kr1="salvo",
+ miners="pickaxe",wildcat="pickaxe",barbarian_kr1="pickaxe",
+ elven_barrack="oath",tree="oath",paladin_kr1="oath"
+}
 local upgrades={
+    bore={"Буровой заряд",95,8,"Бьёт по земле. Чем выше броня цели, тем мощнее пробой."},
+    breakout={"Прорыв",75,6,"В бою щитоносец бьёт до двух врагов у блокирующего бойца."},
+    cover={"Парный дозор",95,7,"Залп из-за плеча раненого союзника, затем перевязка."},
+    triage={"Последний рубеж",115,10,"Спасает одного бойца ниже половины ОЗ. Излишек лечения бьёт по врагу."},
+    fletch={"Оперение",75,6,"Попадает в дальнего. Если в зоне есть летун, добивает его второй стрелой."},
+    duet={"Перекрёсток",85,7,"Выстрел в ближнего и в самую здоровую другую цель. В одиночку пробивает броню."},
+    lens={"Линза",85,7,"Выжигает самую защищённую магией цель, превращая её защиту в чистый урон."},
+    exchange={"Обмен",80,7,"Выстрел от раненого союзника. Без раненых заряд делится между двумя врагами."},
+    bubbles={"Реактив",90,8,"Три взрыва с убывающей силой. Каждый ищет новую соседнюю цель."},
+    salvo={"Разнос",100,8,"Два взрыва у крайних целей. Если они рядом, вместо второго идёт пробой."},
+    pickaxe={"Раскол",75,7,"Бьёт врага в блоке. Без блока достаёт ближайшего и лечит своего бойца."},
+    oath={"Обет",75,7,"Лечит раненого. Если рядом есть враги, выпускает из него защитную волну."},
     skewer={"Стальной вертел",85,6,"Болт летит в дальнюю цель, пробивая до трёх врагов на пути."},
     falcon={"Соколиная охота",70,5,"Сбивает летуна. Второй болт уходит в наземную цель под ним."},
     pin={"В упор",95,6,"Бьёт сквозь броню занятого в бою врага и лечит союзника рядом."},
@@ -45,6 +67,12 @@ local upgrades={
 }
 M.upgrades=upgrades
 M.families=families
+function M.options(t)
+    local f=families[t.group]
+    local first=signatures[t.family]
+    if first then return {f[1],first,f[3],f[4],f[5],f[6]} end
+    return f
+end
 function M.start(R)
     R.shop={sites={},list={},scan=0}
 end
@@ -61,9 +89,10 @@ end
 local function scan(R)
     local s=R.shop
     local list,keep,empty={},{},{}
-    local function add(k,group,p,e)
+    local function add(k,group,p,e,family)
         local old=s.sites[k]
         local t=old and old.group==group and old or {id=k,group=group,owned={},due={}}
+        t.family=family
         t.p,t.e,t.sleep=p,e,e and disabled(e) or false
         if not keep[k] then list[#list+1]=t end
         keep[k]=t
@@ -71,8 +100,8 @@ local function scan(R)
     for _,e in pairs(R.battle.entities) do
         if e.pos and e.tower and not e.pending_removal then
             local k=site(e)
-            local group=R.pack.arsenal.classify(e)
-            if group and not e.tower.sell and not e.tower.destroy then add(k,group,e.pos,e)
+            local group,family=R.pack.arsenal.classify(e)
+            if group and not e.tower.sell and not e.tower.destroy then add(k,group,e.pos,e,family)
             elseif e.tower.type=="holder" or e.tower.sell or e.tower.destroy then empty[k]=true end
         end
     end
@@ -110,7 +139,7 @@ function M.buy(R,i)
     scan(R)
     local t=s.target
     if not t or t.id~=id or t.sleep or t.owned[i] or i<1 or i>5 then return false end
-    local def=upgrades[families[t.group][i+1]]
+    local def=upgrades[M.options(t)[i+1]]
     if st.player_gold<def[2] then return false end
     st.player_gold=st.player_gold-def[2]
     t.owned[i]=true t.due[i]=R.time+.35
@@ -273,12 +302,24 @@ local function fire(R,t,key,src)
     local s=R.arsenal
     local pos=t.p
     local radius=min(320,tonumber(t.e.attacks and t.e.attacks.range) or 170)
-    local ground=key=="shell" or key=="flare" or key=="crush" or key=="scatter" or key=="charge"
+    local ground=t.group=="siege" or t.group=="guard" or key=="shell" or key=="flare" or key=="crush" or key=="scatter" or key=="charge"
     local g={e=src,key=ground and "forge" or "coil"}
     local from={x=pos.x,y=pos.y+36}
     local force=7+min(18,(R.battle.level_idx or 1))*.6
     local function shot(e,f,d,p) a.ray(s,g,p or from,e,force*f,d or DAMAGE_MAGICAL) end
-    if key=="aid" then
+    if key=="oath" then
+        local u=a.injured(s.allies,pos,radius)
+        if not u then return false end
+        a.heal(s,g,u,force*1.35)
+        a.ring(s,g,u.pos,63,3,force*.85,DAMAGE_MAGICAL)
+        return true
+    elseif key=="triage" then
+        local u=a.injured(s.allies,pos,radius)
+        if not u or u.health.hp*2>=u.health.hp_max then return false end
+        local excess=floor(force*3+.5)-a.heal(s,g,u,force*3)
+        if excess>0 then a.ring(s,g,u.pos,65,1,excess,DAMAGE_TRUE) end
+        return true
+    elseif key=="aid" then
         return a.heal(s,g,a.injured(s.allies,pos,radius),force*1.6)>0
     elseif key=="ward" then
         local n=0
@@ -293,7 +334,54 @@ local function fire(R,t,key,src)
     local ls=a.nearby(s.enemies,pos,radius,ground,(key=="pick" or key=="spark" or key=="scatter") and a.stronger or key=="hunt" and a.weakest)
     local e=ls[1]
     if not e then return false end
-    if key=="hunt" then shot(e,1.8,e.health.hp*3<e.health.hp_max and DAMAGE_TRUE or DAMAGE_PHYSICAL)
+    if key=="bore" or key=="lens" then
+        local stat=key=="bore" and "armor" or "magic_armor"
+        for _,v in ipairs(ls) do if (v.health[stat] or 0)>(e.health[stat] or 0) then e=v end end
+        shot(e,1.4+min(.9,max(0,e.health[stat] or 0))*2,DAMAGE_TRUE)
+    elseif key=="pickaxe" or key=="breakout" then
+        for _,v in ipairs(ls) do if a.blocked(v) then e=v break end end
+        if key=="breakout" then
+            if not a.blocked(e) then return false end
+            a.ring(s,g,e.pos,55,2,force*1.45,DAMAGE_PHYSICAL)
+        elseif a.blocked(e) then shot(e,2.1,DAMAGE_TRUE)
+        else shot(e,1.1,DAMAGE_PHYSICAL) a.heal(s,g,a.injured(s.allies,pos,radius),force) end
+    elseif key=="cover" or key=="exchange" then
+        local u=a.injured(s.allies,pos,radius)
+        if u then
+            shot(e,1.55,key=="cover" and DAMAGE_PHYSICAL or DAMAGE_MAGICAL,u.pos)
+            a.heal(s,g,u,force)
+        elseif key=="cover" then return false
+        else
+            shot(e,1.2)
+            if ls[2] then shot(ls[2],1.2) end
+        end
+    elseif key=="salvo" or key=="fletch" then
+        local far=e
+        for _,v in ipairs(ls) do if a.distance(v.pos,pos)>a.distance(far.pos,pos) then far=v end end
+        if key=="salvo" then
+            a.ring(s,g,e.pos,43,2,force,DAMAGE_EXPLOSION)
+            if a.distance(e.pos,far.pos)>86^2 then a.ring(s,g,far.pos,43,2,force,DAMAGE_EXPLOSION)
+            else shot(far,1.3,DAMAGE_TRUE) end
+        else
+            shot(far,1.7,DAMAGE_PHYSICAL)
+            for _,v in ipairs(ls) do if a.flying(v) then shot(v,1.2,DAMAGE_PHYSICAL) break end end
+        end
+    elseif key=="duet" then
+        if not ls[2] then shot(e,2,DAMAGE_TRUE)
+        else
+            local big=ls[2]
+            for i=3,#ls do if a.stronger(ls[i],big) then big=ls[i] end end
+            shot(e,1.4,DAMAGE_PHYSICAL) shot(big,1.4,DAMAGE_PHYSICAL)
+        end
+    elseif key=="bubbles" then
+        local skip={}
+        for i=1,3 do
+            shot(e,2-i*.35,DAMAGE_EXPLOSION)
+            skip[e]=true
+            e=a.nearby(s.enemies,e.pos,66,true,nil,skip)[1]
+            if not e then break end
+        end
+    elseif key=="hunt" then shot(e,1.8,e.health.hp*3<e.health.hp_max and DAMAGE_TRUE or DAMAGE_PHYSICAL)
     elseif key=="pick" then shot(e,2.4,DAMAGE_TRUE)
     elseif key=="solo" then
         if ls[2] then return false end
@@ -355,7 +443,7 @@ function M.tick(R,game,dt)
                 if not t.e then resolve(R,t,src) end
                 for i=1,5 do
                     if t.owned[i] and t.due[i]<=R.time then
-                        local key=families[t.group][i+1]
+                        local key=M.options(t)[i+1]
                         local fired=fire(R,t,key,src)
                         t.due[i]=R.time+(fired and upgrades[key][3] or .45)
                     end
@@ -466,7 +554,7 @@ function M.draw(R,game,z,w,h,mx,my)
         text(f,"G    Закрыть",l+189,t+303,22,gold,270)
         return
     end
-    local fam=families[v.group]
+    local fam=M.options(v)
     text(f,"<",l+36,t+61,24,gold,30)
     text(f, fam[1].."    "..v.order.."/"..#s.list,l+189,t+61,22,gold,256)
     text(f,">",l+342,t+61,24,gold,30)

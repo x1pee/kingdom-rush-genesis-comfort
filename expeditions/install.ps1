@@ -46,7 +46,7 @@ function New-ExpeditionEntry([string]$label,[string]$identity,[int]$level,[strin
     $link.WorkingDirectory=$GameDirectory
     $link.Arguments=$arguments
     $link.IconLocation="$exe,0"
-    $link.Description="Genesis Expeditions 0.6.0 | $label"
+    $link.Description="Genesis Expeditions 0.7.0 | $label"
     if($level -gt 0){$link.Description+=" | "+$tiers[$tier-1]}
     $link.Save()
     $readback=$wsh.CreateShortcut($location)
@@ -59,7 +59,7 @@ function New-ExpeditionEntry([string]$label,[string]$identity,[int]$level,[strin
         }
     }
 }
-foreach ($mode in @('Frontier','Campaign','Siege')) {
+foreach ($mode in @('Frontier','Campaign','Siege','FrontierPass')) {
     $identity='GenesisExpeditions'+$mode
     $dir=Join-Path $env:APPDATA $identity
     $marker=Join-Path $dir 'Expeditions.txt'
@@ -70,13 +70,18 @@ foreach ($mode in @('Frontier','Campaign','Siege')) {
         [IO.Directory]::CreateDirectory($dir) | Out-Null
         [IO.File]::WriteAllText($marker,$mode.ToLowerInvariant(),$utf8)
         [IO.File]::WriteAllText((Join-Path $dir 'settings.lua'),$settings,$utf8)
+        if (Test-Path -LiteralPath (Join-Path $src 'ComfortEdgeToEdge.txt') -PathType Leaf) {
+            [IO.File]::WriteAllText((Join-Path $dir 'ComfortEdgeToEdge.txt'),'',$utf8)
+        }
         foreach($save in $saveFiles) {Copy-Item -LiteralPath $save.FullName -Destination (Join-Path $dir $save.Name)}
     }
     $target=Join-Path $dir 'GenesisComfort.lua'
+    if ((Test-Path -LiteralPath $target) -and (Get-Item -LiteralPath $target -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {throw 'Script link refused'}
     Copy-Item -LiteralPath $script -Destination $target -Force
     if((Get-FileHash -LiteralPath $target).Hash -ne $hash){throw 'Script verification failed'}
-    if ($mode -eq 'Frontier') {
+    if ($mode -in @('Frontier','FrontierPass')) {
         $dst=Join-Path $dir 'assets'
+        if ((Test-Path -LiteralPath $dst) -and (Get-Item -LiteralPath $dst -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {throw 'Asset link refused'}
         [IO.Directory]::CreateDirectory($dst)|Out-Null
         foreach($name in 'mint.png','rift.png'){
             $source=Join-Path $root "assets\$name"
@@ -84,8 +89,12 @@ foreach ($mode in @('Frontier','Campaign','Siege')) {
             Copy-Item -LiteralPath $source -Destination $target -Force
             if((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw 'Image verification failed'}
         }
-        New-ExpeditionEntry 'Новый уровень 01' $identity 3 $release
-        New-ExpeditionEntry 'Новый уровень 02' $identity 6 $release
+        if ($mode -eq 'FrontierPass') {
+            New-ExpeditionEntry 'Новый уровень 03' $identity 3 $release
+        } else {
+            New-ExpeditionEntry 'Новый уровень 01' $identity 3 $release
+            New-ExpeditionEntry 'Новый уровень 02' $identity 6 $release
+        }
     } elseif ($mode -eq 'Campaign'){
         New-ExpeditionEntry 'Кампания' $identity 0 $release
     } else {
@@ -95,7 +104,7 @@ foreach ($mode in @('Frontier','Campaign','Siege')) {
     }
 }
 $guide=Join-Path $release 'Начать здесь.txt'
-if(!(Test-Path -LiteralPath $guide) -or (Get-FileHash -LiteralPath $guide).Hash -in @('B4606F0E3A0C265BDA4F7E306A03FBA2340FF3796A5E64D1E932637FCE1D312B','FAAC3B4792EB84CC71F0745D28FF8411BC6F2B5A2BDC5AB0AF9F6040D9291BFB')){
+if(!(Test-Path -LiteralPath $guide) -or (Get-FileHash -LiteralPath $guide).Hash -in @('94AD5865082109DFA031F626867B60C67E3CA3D0F5EEF85C1F3EE76C01F86A56','B4606F0E3A0C265BDA4F7E306A03FBA2340FF3796A5E64D1E932637FCE1D312B','FAAC3B4792EB84CC71F0745D28FF8411BC6F2B5A2BDC5AB0AF9F6040D9291BFB')){
     [IO.File]::WriteAllText($guide,[IO.File]::ReadAllText((Join-Path $root 'START-RU.txt')),[Text.UTF8Encoding]::new($true))
 }
 $display=$tiers[$Difficulty-1]

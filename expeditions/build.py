@@ -8,7 +8,7 @@ def change(s,a,b):
 base=read('../GenesisComfort.lua' if (root.parent/'GenesisComfort.lua').is_file() else '../outputs/GenesisComfort.lua')
 assert 'Genesis Comfort 1.1.2' in base
 modules=[]
-for name,source in (('levels','levels/module'),('roads','levels/roads'),('land','land'),('heroes','heroes/module'),('arsenal','arsenal/module'),('art','art'),('company','company'),('fieldworks','fieldworks'),('talents','talents'),('ui','ui'),('career','career'),('workshop','workshop'),('roster','roster'),('spells','spells'),('grimoire','grimoire'),('legacy','legacy')):
+for name,source in (('levels','levels/module'),('roads','levels/roads'),('land','land'),('heroes','heroes/module'),('arsenal','arsenal/module'),('art','art'),('company','company'),('fieldworks','fieldworks'),('talents','talents'),('banners','banners'),('ui','ui'),('career','career'),('workshop','workshop'),('roster','roster'),('spells','spells'),('grimoire','grimoire'),('legacy','legacy')):
     path=root/(source+'.lua')
     if not path.exists() or name in sys.argv[1:]:
         if '--partial' in sys.argv:continue

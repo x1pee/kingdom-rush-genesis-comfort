@@ -96,11 +96,11 @@ local uniq={}
 for name,family in pairs(W.families) do
     for i=2,6 do
         local k=family[i]
-        if #name==1 then assert(not uniq[k],"shared field upgrade "..k) uniq[k]=true end
+        assert(not uniq[k],"shared upgrade "..k) uniq[k]=true
     end
 end
 for name,family in pairs(W.families) do
-    if #name>1 then for i=2,6 do assert(not uniq[family[i]]) end end
+    assert(#family==6)
 end
 files["FieldDeck-1.txt"]="001"
 local testStore={level_idx=6,level_mode=1,entities={},player_gold=200}
@@ -115,6 +115,7 @@ package.loaded.storage.active_slot_idx=2
 assert(R.pack.roster.load(R).b)
 package.loaded.storage.active_slot_idx=1
 files["FieldDeck-1.txt"]="111"
+local observed={}
 local count=0
 for _,field in ipairs({"b","v","n"}) do names[#names+1]=field end
 for _,name in ipairs(names) do
@@ -131,9 +132,10 @@ for _,name in ipairs(names) do
         ally.hero={} st.entities[1]=ally
         W.key(R,game,"g",false)
         local v=assert(R.shop.target,name)
-        local family=W.families[v.group]
+        local family=W.options(v)
         assert(#family==6)
         local key=family[i+1]
+        observed[key]=true
         local d=W.upgrades[key]
         local unique={}
         for j=2,6 do assert(not unique[family[j]]) unique[family[j]]=true end
@@ -192,6 +194,7 @@ for _,name in ipairs(names) do
         count=count+1
     end
 end
+for key in pairs(W.upgrades) do assert(observed[key],key) end
 return "PASS "..count.." single-effect tower scenarios, 5 careers x 3 active skill ranks, isolated slots, backup recovery"
 """
 print(run(Path(sys.argv[1]),stub+script))

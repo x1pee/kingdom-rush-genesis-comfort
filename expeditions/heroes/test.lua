@@ -202,3 +202,14 @@ little.health.hp=1
 advance(.25)
 check(little.health.hp,1)
 print("Synthetic combat checks OK: 15 heroes, allies, rest, pause, caps, ripostes, no revival")
+
+for i,rate in ipairs({.76,1.04,.85,.92}) do
+    local h,mob=battle("soldier_reinforcement_base")
+    h.reinforcement={} h.expedition_unit=i
+    advance(10)
+    check(h.health.hp,500+math.floor(100*rate))
+    h.pending_removal=true
+    local hp=h.health.hp
+    advance(10)
+    check(h.health.hp,hp)
+end

@@ -71,7 +71,23 @@ local designs={
                   453,212, 616,217, 707,310, 701,464, 707,607, 823,326, 921,205})
  }
 }
-for _,d in pairs(designs) do
+-- The pass reuses the loaded terrain set for stage 3. Two exits force a choice
+-- between sharing the high junction and defending the two long return loops.
+local pass={
+ title="Янтарный перевал",roadWidth=57,pass=true,
+ entries=points({12,600, 512,674, 1012,600}),
+ angles={math.pi,math.pi/2,0},
+ exits=points({776,90,248,90,248,90}),
+ spawn=points({234,173,786,163,512,414,466,417}),
+ routes={
+  {-270,600, 142,600, 165,420, 510,415, 827,409, 950,291, 911,205, 776,205, 776,-145},
+  {512,935, 512,616, 353,591, 349,465, 506,417, 541,273, 473,209, 250,210, 248,-145},
+  {1294,600, 838,600, 822,410, 505,417, 178,421, 76,277, 106,207, 248,210, 248,-145}
+ },
+ holders=points({84,505, 246,526, 311,354, 427,515, 590,562, 682,352, 744,506, 946,506,
+                 195,323, 170,139, 334,138, 426,295, 602,205, 701,135, 846,310, 889,134})
+}
+for _,d in ipairs({designs[3],designs[6],pass}) do
  d.width,d.height,d.center=1408,864,v(512,384)
  d.paths={}
  for i,coords in ipairs(d.routes) do d.paths[i]=smooth(coords) end
@@ -241,11 +257,30 @@ local waves={
  }
 }
 
+local passWaves={
+ {{0,1,B,7,1.3},{4,3,B,7,1.2},{10,2,K,2,3.8}},
+ {{0,3,K,2,4},{3,2,W,6,1},{11,1,A,4,1.6},{17,1,B,6,1}},
+ {{0,1,G,6,1.3},{6,2,K,3,2.4},{9,3,W,8,1},{18,2,B,5,1.3}},
+ {{0,1,K,3,2.6},{2,3,K,3,2.6},{9,1,A,4,1.4},{9,3,A,4,1.4},{19,2,S,1}},
+ {{0,2,H,1},{1,2,B,9,.95},{4,3,G,7,1.4},{9,1,S,1},{14,1,W,7,.95},{20,3,K,2,2}},
+ {{0,1,D,1},{4,2,A,6,1.5},{9,2,K,4,2.6},{17,3,W,9,.94},{21,1,B,7,.9}},
+ {{0,3,S,2,5},{2,1,B,10,1},{6,2,G,7,1.4},{11,3,H,1},{12,3,K,4,2},{19,1,A,6,1.7}},
+ {{0,1,H,2,5},{0,1,K,4,2},{5,2,W,9,.8},{5,3,W,9,.8},{17,3,D,1},{23,2,A,5,1.3}},
+ {{0,3,G,8,1.2},{0,1,G,8,1.2},{8,2,S,2,4},{13,1,K,4,2},{19,3,A,6,1.2},{23,2,B,8,.95}},
+ {{0,1,D,1},{1,3,D,1},{5,1,H,1},{7,3,H,1},{10,2,K,4,2},{18,1,W,7,.85},{19,3,W,7,.85}},
+ {{0,2,S,2,4},{2,3,A,7,1.35},{4,1,G,9,1.15},{9,1,K,4,2},{15,3,K,4,2},{19,2,H,1},{22,2,W,10,.88}},
+ {{0,1,K,5,2.4},{2,3,K,4,2.7},{6,2,A,6,1.5},{10,1,S,2,5},{13,3,G,7,1.3},{19,2,D,1},{23,1,W,8,.85},{27,3,B,9,1}}
+}
+local mint,mintWaves=designs[3],waves[3]
+function M.select_pass(enabled)
+ designs[3]=enabled and pass or mint
+ waves[3]=enabled and passWaves or mintWaves
+end
 local function make_source(id)
  local lines={
   "\tcolumn_names\t\t\t\tinc\t1:*\t2:*\t3:*",
   "\tdescription\tFrontier",
-  "\tlives\t20", "\tgold\t"..(id==3 and 1700 or 1050),
+  "\tlives\t20", "\tgold\t"..(designs[id].pass and 1820 or id==3 and 1700 or 1050),
   "\tgems\t150", "\tenemy_prefix\tenemy_", "\tdefault_increment\t1", "\tdefault_interval\t20"
  }
  for w,groups in ipairs(waves[id]) do
@@ -268,6 +303,7 @@ end
 
 function M.install(R)
  if not R.frontier then return end
+ M.select_pass(R.pass)
  local LU=require("level_utils")
  if LU._frontier then return end
  local W=require("wave_db")

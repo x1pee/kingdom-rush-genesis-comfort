@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.6.0
+# Genesis Expeditions 0.7.0
 
-A separate, optional campaign overhaul for the Windows version of Kingdom Rush Genesis **3.00.018**. The in-game additions are in Russian. This beta includes a full campaign balance pass, two new maps and seven alternative missions. No story or encounter details below.
+A separate, optional campaign overhaul for the Windows version of Kingdom Rush Genesis **3.00.018**. The in-game additions are in Russian. This beta includes a full campaign balance pass, three new maps and seven alternative missions. No story or encounter details below.
 
 ## Install on Windows
 
-1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.6.0.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
+1. Download the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.7.0.zip) and extract it to a writable folder. Open the `expeditions` directory. Leave the folder structure intact.
 2. Launch your own copy of the game at least once, create a save slot, then close the game. Keep a backup of your saves.
 3. In PowerShell, run the following command from this directory. Substitute the folder containing the game executable.
 
@@ -12,17 +12,22 @@ A separate, optional campaign overhaul for the Windows version of Kingdom Rush G
 .\install.ps1 -GameDirectory "D:\Games\Kingdom Rush Genesis"
 ```
 
-Open `outputs\Expeditions` in the parent folder. **Кампания** launches the campaign. **Новый уровень 01** and **Новый уровень 02** launch the two new maps. **Дополнительные миссии** contains the other shortcuts.
+Open `outputs\Expeditions` in the parent folder. **Кампания** launches the campaign. **Новый уровень 01** through **Новый уровень 03** launch the three new maps. **Дополнительные миссии** contains the other shortcuts.
 
-Use **Выбор сложности** for a specific difficulty on any of the nine standalone missions. The quick shortcuts use the difficulty found in the campaign profile's first slot at installation, with tier 2 as fallback. Supply `-Difficulty 1` through `-Difficulty 4` to choose another default. The campaign menu retains the in-game selector.
+Use **Выбор сложности** for a specific difficulty on any of the ten standalone missions. The quick shortcuts use the difficulty found in the campaign profile's first slot at installation, with tier 2 as fallback. Supply `-Difficulty 1` through `-Difficulty 4` to choose another default. The campaign menu retains the in-game selector.
 
-The installer copies the mod and creates three separate LÖVE profiles on first use, seeded with local slot files and video settings. Later installs leave progress in those profiles intact. The original game directory, settings, save slots and standalone Comfort installation stay unchanged. These shortcuts require the game executable at the location used during setup. If you move the game, run the installer again.
+The installer copies the mod and creates four separate LÖVE profiles on first use, seeded with local slot files and video settings. Later installs leave progress in those profiles intact. The original game directory, settings, save slots and standalone Comfort installation stay unchanged. These shortcuts require the game executable at the location used during setup. If you move the game, run the installer again.
 
 ### Use the normal game shortcut
 
 To play with the progress in your regular profile, close the game and back up that profile. Follow the [Comfort setup](../README.md#installation) using **expeditions/build/GenesisComfort.lua** in place of the root module. The regular shortcut then uses Expeditions in that profile. Separate map shortcuts still use their own saves.
 
 ## Controls
+
+In battle press **C** after choosing a captain. Spend an order to recruit a controllable companion. Pick one of two mutually exclusive doctrines, then train a veteran drill. These choices last for this battle. A fallen recruit returns on the next wave. Use the normal reinforcement selection keys and right-click to move. A red badge signals a specialist enemy. Red ground markers give time to reposition troops.
+
+The third standalone map has its own profile, with the original slot 3 used internally. Standalone maps do not unlock campaign progress. The previous video preferences remain in place. A new profile inherits the edge-to-edge preference from the regular profile.
+
 
 **Заклинания** has four extra cards at the right of the second row. Select one and click **Взять в бой** to equip it alongside the three normal spells. In battle click its icon or press **D**, then left-click a suitable target. Right-click or press D again to cancel. Hover over the button for details.
 
@@ -38,7 +43,7 @@ Each profile and slot number has its own progress. Back up both rotating `Captai
 
 Click an empty building plot, then choose a field card next to the standard wheel. Each design has one deployable unit. Moving one frees its previous plot. Click a deployed field tower to buy its upgrades and use its special actions. The original shortcuts remain available. Campaign mode is required for field towers.
 
-**G** opens the workshop for the tower under the cursor or the selected tower. Click another building or press the arrow keys to switch. Spend gold with **1–5** or the mouse. All five can coexist. The four base classes draw from 16 effects. The three field towers each have five exclusive effects. Purchases survive a tier upgrade or relocation and expire on sale or at the end of battle. Scripted buildings need an active weapon or squad. Class perks from C are separate.
+**G** opens the workshop for the tower under the cursor or the selected tower. Click another building or press the arrow keys to switch. Spend gold with **1–5** or the mouse. All five can coexist. The four base classes draw from 28 effects, including family-specific opening choices. The three field towers each have five exclusive effects. Purchases survive a tier upgrade or relocation and expire on sale or at the end of battle. Scripted buildings need an active weapon or squad. Class perks from C are separate.
 
 **N** places a third field tower for 160 gold. Moving it is free after 16 seconds.
 
@@ -48,13 +53,13 @@ Click an empty building plot, then choose a field card next to the standard whee
 
 ## Limits of this beta
 
-The two new maps use slots 3 and 6 in their own profile. They use the engine's existing field size. The captain tab uses a separate roster in the hero room. Field towers are deployed during combat. The campaign alterations target campaign mode. The game’s own hero and tower unlocks still apply.
+The three new maps use slots 3 and 6 across two isolated profiles. They use the engine's existing field size. The captain tab uses a separate roster in the hero room. Field towers are deployed during combat. The campaign alterations target campaign mode. The game’s own hero and tower unlocks still apply.
 
-The campaign has 18 main stages and 6 additional stages. The two new stages and seven mission variants are separate. See the [0.6.0 checks](analysis/verification-060.md) and [0.6.0 balance tables with spoilers](analysis/Balance-060.xlsx). Older results include the [0.5.0 spell checks](analysis/verification-050.md), [0.4.0 checks](analysis/verification-040.md), [0.3.0 test results](analysis/verification-030.md) and [earlier campaign report](analysis/verification.md). The original Balance.xlsx workbook is historical. Results of scripted battles are not player win rates.
+The campaign has 18 main stages and 6 additional stages. The three new stages and seven mission variants are separate. See the [0.7.0 offline checks](analysis/verification-070.md). Earlier versions include the [0.6.0 checks](analysis/verification-060.md) and [0.6.0 balance tables with spoilers](analysis/Balance-060.xlsx). Older results include the [0.5.0 spell checks](analysis/verification-050.md), [0.4.0 checks](analysis/verification-040.md), [0.3.0 test results](analysis/verification-030.md) and [earlier campaign report](analysis/verification.md). The original Balance.xlsx workbook is historical. Results of scripted battles are not player win rates.
 
 ## Removal
 
-Launch the game normally to return to the original profile. To remove the mod, close the game, back up any progress you want to keep, then remove only the mod shortcuts and these three profile folders in `%APPDATA%` — `GenesisExpeditionsCampaign`, `GenesisExpeditionsFrontier` and `GenesisExpeditionsSiege`.
+Launch the game normally to return to the original profile. To remove the mod, close the game, back up any progress you want to keep, then remove only the mod shortcuts and these four profile folders in `%APPDATA%` — `GenesisExpeditionsCampaign`, `GenesisExpeditionsFrontier`, `GenesisExpeditionsSiege` and `GenesisExpeditionsFrontierPass`.
 
 ## Development
 
@@ -71,7 +76,7 @@ python -B -X utf8 tests/workshop.py "<game directory>"
 The optional Windows harness in `qa.py` uses a temporary identity, a private desktop and muted audio. Set `GENESIS_DIR` to the game directory. The input probes use 3440 × 1440, the stock keyboard layout and the Comfort profile settings. The workshop test uses simulated combatants to trigger every purchase individually across 44 building identifiers and three field towers. Run `python -B -X utf8 qa.py room tests/room menu 110000 3` for the hero room with slot 1 in use. Run `python -B -X utf8 qa.py academy tests/academy 5 120000 3` for auto-deployment, gold spending, field healing, tier retention and wave XP. These two checks seed test XP and the second also supplies test gold. The separate campaign probe checks victory XP without those fixtures. Logs and screenshots are local. Never publish saved games or profile configuration.
 
 This independent mod requires a copy of the game. No game executable, original game archive, ripped artwork or audio is included. The two new background paintings were generated with OpenAI image tools. Roads, character animation and combat effects are drawn at runtime.
-Version 0.6.0 uses Comfort 1.1.2 video behavior. The previous technical report covers Expeditions 0.2.1.
+Version 0.7.0 uses Comfort 1.1.2 video behavior. The previous technical report covers Expeditions 0.2.1.
 
 
 ### Control and recovery checks in 0.2.3

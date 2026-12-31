@@ -1520,9 +1520,10 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.6.0"}
+local R={pack={},failed={},version="0.7.0"}
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
 R.mission=scene:find("siege",1,true)~=nil
+R.pass=scene:find("frontierpass",1,true)~=nil
 R.frontier=scene:find("frontier",1,true)~=nil
 function R.log(s) print("[Expedition] "..tostring(s)) end
 local function call(name,fn,...)
@@ -1858,6 +1859,38 @@ local function timeline(packets, known, active)
  return rows
 end
 
+-- Shift small packets within an existing run, preserving every scripted event time.
+-- Alternate pincer and relief instead of speeding up every individual spawn.
+local function cadence(rows,index,wave)
+ if wave<3 or index==13 or index==12 or index==21 or index==10 then return end
+ local length=3+(index+wave)%3
+ local i=1
+ while i<=#rows do
+  local last=i+length-1
+  local ok=last<=#rows
+  if ok then
+   for j=i,last do
+    local c=rows[j]
+    if c.name~="spawn" or not c.wait_time or c.wait_time<=.2 or c.wait_time>5 then ok=false break end
+   end
+  end
+  if ok then
+   local saved=0
+   local bunch=(index+wave)%2==0
+   local rest=bunch and last or i
+   for j=i,last do
+    if j~=rest then
+     local shift=math.min(.42,rows[j].wait_time*.24)
+     rows[j].wait_time=rows[j].wait_time-shift
+     saved=saved+shift
+    end
+   end
+   rows[rest].wait_time=rows[rest].wait_time+saved
+   i=last+1
+  else i=i+1 end
+ end
+end
+M.cadence=cadence
 local function transform(input,idx,alternate)
  local profile=profiles[idx]
  local turns=alternate and raids[idx]
@@ -1921,6 +1954,7 @@ local function transform(input,idx,alternate)
      end
     end
    end
+   cadence(rows,idx,w)
    for _,row in ipairs(rows) do out[#out+1]=row end
   end
  end
@@ -1957,7 +1991,10 @@ local vanguard={[1]=true,[2]=true,[3]=true,[4]=true,[5]=true,[6]=true,[9]=true,
 function M.percent(mode,id,d)
  if mode=="base" or not profiles[id] then return 0 end
  local alt=mode=="mission" and missions[id] or mode=="frontier" and (id==3 or id==6)
- return pressure[alt and 4 or tight[id] and 1 or high[id] and 3 or 2][d] or 0
+ local base=pressure[alt and 4 or tight[id] and 1 or high[id] and 3 or 2][d] or 0
+ if not alt and id==13 then return base+(d==1 and 2 or 0) end
+ if not alt and tight[id] then return base+(({2,2,2,0})[d] or 0) end
+ return base+(({2,2,3,3})[d] or 0)
 end
 function M.reserve(hp,pct,screen)
  if hp<10 or hp>1500 then return 0 end
@@ -2067,7 +2104,23 @@ local designs={
                   453,212, 616,217, 707,310, 701,464, 707,607, 823,326, 921,205})
  }
 }
-for _,d in pairs(designs) do
+-- The pass reuses the loaded terrain set for stage 3. Two exits force a choice
+-- between sharing the high junction and defending the two long return loops.
+local pass={
+ title="Янтарный перевал",roadWidth=57,pass=true,
+ entries=points({12,600, 512,674, 1012,600}),
+ angles={math.pi,math.pi/2,0},
+ exits=points({776,90,248,90,248,90}),
+ spawn=points({234,173,786,163,512,414,466,417}),
+ routes={
+  {-270,600, 142,600, 165,420, 510,415, 827,409, 950,291, 911,205, 776,205, 776,-145},
+  {512,935, 512,616, 353,591, 349,465, 506,417, 541,273, 473,209, 250,210, 248,-145},
+  {1294,600, 838,600, 822,410, 505,417, 178,421, 76,277, 106,207, 248,210, 248,-145}
+ },
+ holders=points({84,505, 246,526, 311,354, 427,515, 590,562, 682,352, 744,506, 946,506,
+                 195,323, 170,139, 334,138, 426,295, 602,205, 701,135, 846,310, 889,134})
+}
+for _,d in ipairs({designs[3],designs[6],pass}) do
  d.width,d.height,d.center=1408,864,v(512,384)
  d.paths={}
  for i,coords in ipairs(d.routes) do d.paths[i]=smooth(coords) end
@@ -2237,11 +2290,30 @@ local waves={
  }
 }
 
+local passWaves={
+ {{0,1,B,7,1.3},{4,3,B,7,1.2},{10,2,K,2,3.8}},
+ {{0,3,K,2,4},{3,2,W,6,1},{11,1,A,4,1.6},{17,1,B,6,1}},
+ {{0,1,G,6,1.3},{6,2,K,3,2.4},{9,3,W,8,1},{18,2,B,5,1.3}},
+ {{0,1,K,3,2.6},{2,3,K,3,2.6},{9,1,A,4,1.4},{9,3,A,4,1.4},{19,2,S,1}},
+ {{0,2,H,1},{1,2,B,9,.95},{4,3,G,7,1.4},{9,1,S,1},{14,1,W,7,.95},{20,3,K,2,2}},
+ {{0,1,D,1},{4,2,A,6,1.5},{9,2,K,4,2.6},{17,3,W,9,.94},{21,1,B,7,.9}},
+ {{0,3,S,2,5},{2,1,B,10,1},{6,2,G,7,1.4},{11,3,H,1},{12,3,K,4,2},{19,1,A,6,1.7}},
+ {{0,1,H,2,5},{0,1,K,4,2},{5,2,W,9,.8},{5,3,W,9,.8},{17,3,D,1},{23,2,A,5,1.3}},
+ {{0,3,G,8,1.2},{0,1,G,8,1.2},{8,2,S,2,4},{13,1,K,4,2},{19,3,A,6,1.2},{23,2,B,8,.95}},
+ {{0,1,D,1},{1,3,D,1},{5,1,H,1},{7,3,H,1},{10,2,K,4,2},{18,1,W,7,.85},{19,3,W,7,.85}},
+ {{0,2,S,2,4},{2,3,A,7,1.35},{4,1,G,9,1.15},{9,1,K,4,2},{15,3,K,4,2},{19,2,H,1},{22,2,W,10,.88}},
+ {{0,1,K,5,2.4},{2,3,K,4,2.7},{6,2,A,6,1.5},{10,1,S,2,5},{13,3,G,7,1.3},{19,2,D,1},{23,1,W,8,.85},{27,3,B,9,1}}
+}
+local mint,mintWaves=designs[3],waves[3]
+function M.select_pass(enabled)
+ designs[3]=enabled and pass or mint
+ waves[3]=enabled and passWaves or mintWaves
+end
 local function make_source(id)
  local lines={
   "\tcolumn_names\t\t\t\tinc\t1:*\t2:*\t3:*",
   "\tdescription\tFrontier",
-  "\tlives\t20", "\tgold\t"..(id==3 and 1700 or 1050),
+  "\tlives\t20", "\tgold\t"..(designs[id].pass and 1820 or id==3 and 1700 or 1050),
   "\tgems\t150", "\tenemy_prefix\tenemy_", "\tdefault_increment\t1", "\tdefault_interval\t20"
  }
  for w,groups in ipairs(waves[id]) do
@@ -2264,6 +2336,7 @@ end
 
 function M.install(R)
  if not R.frontier then return end
+ M.select_pass(R.pass)
  local LU=require("level_utils")
  if LU._frontier then return end
  local W=require("wave_db")
@@ -2656,6 +2729,7 @@ local function bake(d,id)
         g.setBlendMode("alpha")
         g.setColor(255,255,255,255)
         g.clear(0,0,0,255)
+        if d.pass then g.setColor(255,230,182,255) end
         g.draw(bg,0,0,0,d.width*scale/bg:getWidth(),d.height*scale/bg:getHeight())
         surface(d,winter,scale,cx,cy,canvas)
         g.origin() g.scale(scale,scale) g.translate(cx,cy)
@@ -2665,6 +2739,11 @@ local function bake(d,id)
             monolith(1007,-390,-1)
             crystal(50,-344,1.55,-4)
             crystal(57,-342,1,5)
+        elseif d.pass then
+            cart(345,-242,-1)
+            cart(667,-255,1)
+            freight(611,-449,.85)
+            freight(634,-449,1)
         else
             cart(347,-424,1)
             cart(764,-323,-1)
@@ -2780,6 +2859,7 @@ local function base_rate(e)
         return ({forge=.53,fern=.72,gale=.63,rock=.46,jay=.77})[e.expedition_role] or .6
     end
     if e.hero then return M.rates[e.template_name] or .55 end
+    if e.expedition_unit then return ({.76,1.04,.85,.92})[e.expedition_unit] or .90 end
     if e.reinforcement then return .90 end
     if e.soldier and e.soldier.tower_id then
         if e.ranged then return .58 end
@@ -2799,7 +2879,7 @@ local function latest(list, now, result)
 end
 
 local function live_enemy(e)
-    return e and e.enemy and not (e.hero or e.soldier or e.tower or flagged(e,F_FRIEND))
+    return e and e.enemy and not e.pending_removal and not (e.hero or e.soldier or e.tower or flagged(e,F_FRIEND))
         and e.health and not e.health.dead and (e.health.hp or 0)>0
 end
 
@@ -2812,7 +2892,7 @@ local function observe(store, e, state, now)
     local attack = latest(e.melee and e.melee.attacks, now, 0)
     attack = latest(e.ranged and e.ranged.attacks, now, attack)
     attack = latest(e.timed_attacks and e.timed_attacks.list, now, attack)
-    if e.expedition_role then attack=max(attack,e.expedition_strike or 0) end
+    if e.expedition_role or e.expedition_unit then attack=max(attack,e.expedition_strike or 0) end
     -- Snapshot pre-existing timestamps on spawn. Several skills start on cooldown.
     if state.hp then
         if (h.hp < state.hp and h.hp_max == state.hp_max) or
@@ -2966,7 +3046,7 @@ function M.tick(R, game, dt)
             local owner=e.aura and e.ignore_base_regen and game.store.entities[e.aura.source_id]
             if e.enemy or (owner and owner.enemy) then e.regen.health=0 end
         end
-        if M.is_ally(e) then
+        if not e.pending_removal and M.is_ally(e) then
             local s = states[e] or {bank=0}
             states[e],allies[#allies+1] = s,e
             observe(store,e,s,now)
@@ -5030,6 +5110,358 @@ return M
 
 end)()
 
+R.pack.banners=(function()
+-- One company companion per battle. An order buys a recruit, a doctrine or a veteran drill.
+-- Each regiment owns its entity and moves with the normal reinforcement controls.
+local M={}
+local E=require("entity_db")
+local vec=require("klua.vector").v
+local bit=require("bit")
+local min,max,floor=math.min,math.max,math.floor
+local troops={
+ {name="Копейщик",icon="blade",hp=148,armor=.2,cd=3.5,
+  {"Держит строй","Бьёт связанного боем врага на 18. Радиус 84, откат 3,5 с."},
+  {"Второй ряд","Заодно бьёт другого врага рядом с целью на 12."},
+  {"Зазубрина","Ранит ещё на 22, если цель уже потеряла половину здоровья."},
+  {"Смена караула","Каждый третий выпад лечит до трёх бойцов у цели на 18."}},
+ {name="Арбалетчик",icon="arrow",hp=85,armor=.05,cd=3.8,
+  {"Высокая дуга","Болт на 20 раз в 3,8 с. Дальность 175. Сначала бьёт летунов."},
+  {"Рикошет","Болт отскакивает от цели ещё в двух врагов по 8."},
+  {"Клин","По одиночной цели добавляет 20 магического урона."},
+  {"Сигнал к залпу","Каждый третий выстрел зовёт залп по четырём целям на 12."}},
+ {name="Полевой лекарь",icon="leaf",hp=102,armor=.08,cd=4.8,
+  {"Перевязка","Лечит на 18 самого раненого в радиусе 120 раз в 4,8 с."},
+  {"Пара носилок","Второй раненый союзник получает 12 здоровья."},
+  {"Жгучая мазь","Лечение обжигает до двух врагов у раненого на 12."},
+  {"Сбор трав","Каждая третья перевязка лечит весь отряд рядом ещё на 12."}},
+ {name="Подрывник",icon="gear",hp=111,armor=.12,cd=5.5,
+  {"Запал","Ставит мину под врагом. Через 1 с взрыв на 16 по трём. Бросок до 130."},
+  {"Картечь","Увеличивает радиус с 43 до 68. Цепляет до пяти врагов."},
+  {"Липкая смола","Мина следует за целью до взрыва, даже если цель бежит."},
+  {"Двойное дно","Каждая третья мина взрывается повторно спустя секунду."}}
+}
+M.troops=troops
+local function live(e)
+ return e and e.pos and e.health and not e.pending_removal and not e.health.dead and e.health.hp>0
+end
+local function copy(p) return vec(p.x,p.y) end
+local function d2(p,q) return (p.x-q.x)^2+((p.y-q.y)/.75)^2 end
+local function nearby(list,p,r,skip,pref)
+ local targets={}
+ for _,e in ipairs(list) do
+  if e~=skip and d2(p,e.pos)<=r*r then targets[#targets+1]=e end
+ end
+ table.sort(targets,function(a,b)
+  if pref then
+   local x,y=pref(a),pref(b)
+   if x~=y then return x<y end
+  end
+  local x,y=d2(p,a.pos),d2(p,b.pos)
+  return x<y or (x==y and a.id<b.id)
+ end)
+ return targets
+end
+local function hit(s,e,t,n,kind)
+ if not live(e) or not live(t) or t.health.ignore_damage then return end
+ local q=E:create_entity("damage")
+ q.target_id=t.id q.source_id=e.id q.value=n q.damage_type=kind or DAMAGE_PHYSICAL
+ table.insert(s.store.damage_queue,q)
+end
+local function heal(e,n)
+ if live(e) then e.health.hp=min(e.health.hp_max,e.health.hp+n) end
+end
+local function drawLine(s,a,b,key)
+ if #s.fx<18 then s.fx[#s.fx+1]={a=copy(a),b=copy(b),ts=s.now,key=key} end
+end
+local function recruit(s)
+ local captain=s.R.pet
+ local pos=captain and (live(captain.e) and captain.e.pos or captain.origin)
+ if not pos then return false end
+ local data=troops[s.kind]
+ local e=E:create_entity("soldier_reinforcement_base")
+ e.pos=copy(pos)
+ e.nav_rally.pos=copy(pos) e.nav_rally.center=copy(pos)
+ e.reinforcement.duration=86400 e.reinforcement.ts=s.now e.reinforcement.fade=false
+ e.reinforcement.squad_id=e.id
+ e.ui.can_select=true e.ui.can_click=true
+ e.health.hp=data.hp e.health.hp_max=data.hp e.health.armor=data.armor
+ e.melee.attacks[1].damage_min=2 e.melee.attacks[1].damage_max=4
+ e.motion.max_speed=88 e.level=1
+ e.expedition_unit=s.kind
+ s.game.simulation:queue_insert_entity(e)
+ s.unit=e s.ready=s.now+1 s.inserting=s.now+1 s.hits=0 s.respawn=nil
+ return true
+end
+function M.offers(R,game)
+ local s=R.banners
+ if not s or not R.pet or s.store~=game.store or s.veteran then return {} end
+ local out={}
+ local function offer(i,n)
+  local t=troops[i]
+  local data=t[n]
+  local id="escort_"..i.."_"..n
+  out[#out+1]={id=id,icon=t.icon,title=n==1 and t.name or data[1],body=data[2],
+   owner=n==1 and "Нанять бойца" or n==4 and "Ветеран" or t.name,
+   take=function()
+    if R.banners~=s or R.battle~=s.store or s.store.game_outcome or s.store.paused or not R.pet or s.veteran then return false end
+    if n==1 and not s.kind then
+     s.kind=i
+     if not recruit(s) then s.kind=nil return false end
+    elseif s.kind==i and not s.path and (n==2 or n==3) then s.path=n
+    elseif s.kind==i and s.path and n==4 then s.veteran=true
+    else return false end
+    return true
+   end}
+ end
+ if not s.kind then for i=1,#troops do offer(i,1) end
+ elseif not s.path then offer(s.kind,2) offer(s.kind,3)
+ else offer(s.kind,4) end
+ return out
+end
+local function fraction(e) return e.health.hp/e.health.hp_max end
+local function air(e) return bit.band(e.vis.flags,F_FLYING)~=0 and 0 or 1 end
+local function bound(e) return e.enemy.blockers and next(e.enemy.blockers)~=nil end
+local function explode(s,e)
+ local m=s.mine
+ if m.lock and live(m.lock) then m.pos=copy(m.lock.pos) end
+ if s.now<m.due then return end
+ local targets=nearby(s.foes,m.pos,m.radius)
+ for i=1,min(#targets,m.limit) do
+  hit(s,e,targets[i],16,DAMAGE_EXPLOSION)
+  drawLine(s,m.pos,targets[i].pos,4)
+ end
+ if m.echo then m.echo=false m.due=s.now+1 m.lock=nil else s.mine=nil end
+end
+local function assist(s,e)
+ if s.mine then explode(s,e) end
+ if s.ready>s.now or (e.unit and e.unit.is_stunned) then return end
+ local k,path=s.kind,s.path
+ local target
+ if k==1 then
+  for _,u in ipairs(nearby(s.foes,e.pos,84)) do
+   if bound(u) and air(u)==1 then target=u break end
+  end
+ elseif k==2 then target=nearby(s.foes,e.pos,175,nil,air)[1]
+ elseif k==3 then
+  target=nearby(s.friends,e.pos,120,nil,fraction)[1]
+  if target and fraction(target)>=1 then target=nil end
+ else
+  for _,u in ipairs(nearby(s.foes,e.pos,130)) do if air(u)==1 then target=u break end end
+ end
+ if not target then return end
+ s.hits=s.hits+1 e.expedition_strike=s.now
+ local proc=s.veteran and s.hits%3==0
+ s.ready=s.now+troops[k].cd
+ drawLine(s,e.pos,target.pos,k)
+ if k==1 then
+  hit(s,e,target,18)
+  if path==2 then
+   local other=nearby(s.foes,target.pos,48,target)[1]
+   if other then hit(s,e,other,12) end
+  elseif path==3 and fraction(target)<=.5 then hit(s,e,target,22) end
+  if proc then
+   local friends=nearby(s.friends,target.pos,82,nil,fraction)
+   for i=1,min(3,#friends) do heal(friends[i],18) end
+  end
+ elseif k==2 then
+  hit(s,e,target,20)
+  local group=nearby(s.foes,target.pos,65,target)
+  if path==2 then
+   for i=1,min(#group,2) do hit(s,e,group[i],8) drawLine(s,target.pos,group[i].pos,k) end
+  elseif path==3 and #group==0 then hit(s,e,target,20,DAMAGE_MAGICAL) end
+  if proc then
+   local list=nearby(s.foes,target.pos,85)
+   for i=1,min(4,#list) do hit(s,e,list[i],12) end
+  end
+ elseif k==3 then
+  heal(target,18)
+  if path==2 then
+   local other=nearby(s.friends,e.pos,120,target,fraction)[1]
+   if other then heal(other,12) drawLine(s,e.pos,other.pos,k) end
+  elseif path==3 then
+   local foes=nearby(s.foes,target.pos,65)
+   for i=1,min(2,#foes) do hit(s,e,foes[i],12,DAMAGE_MAGICAL) end
+  end
+  if proc then for _,u in ipairs(nearby(s.friends,e.pos,120)) do heal(u,12) end end
+ else
+  s.mine={pos=copy(target.pos),radius=path==2 and 68 or 43,limit=path==2 and 5 or 3,
+   lock=path==3 and target or nil,due=s.now+1,echo=proc}
+ end
+end
+-- Specialists are variants of ordinary enemies already scheduled for a lane.
+-- Never spawn extra scripted enemies, award extra gold, reset HP or change navigation.
+local threats={
+ {"Пращник","Уводи бойцов из круга",145,38,2,18},
+ {"Громила","Отводи блокирующих перед ударом",56,47,3,22},
+ {"Ловчий","Держи отряд вместе",153,34,1,29},
+ {"Грозовик","Не собирай бойцов в кучу",118,58,4,14},
+ {"Часовой","Заблокируй до выстрела",174,39,2,23},
+ {"Отравитель","Уйди из облака после первого удара",125,45,3,11}
+}
+M.threats=threats
+local period={4,3,3,2}
+local mult={.70,.90,1,1.15}
+local function schedule(s,w)
+ local first=s.total<=6 and 2 or 3
+ if w<first or w>s.total or (w-first)%period[s.tier]~=0 then return end
+ -- Fewer special attacks on maps that barely passed the previous tier-four run.
+ if s.tight and w>math.floor(s.total*.65) then return end
+ return 1+(s.id*5+s.offset+floor((w-first)/period[s.tier]))%#threats
+end
+M.schedule=schedule
+local function eligible(s,e)
+ local flags=e.vis.flags
+ return not (e.hero or e.boss or e.soldier or e.enemy.boss or e.expedition_role or
+  (s.R.boss and s.R.boss.e==e) or bit.band(flags,bit.bor(F_BOSS,F_FLYING))~=0)
+  and (e.health.hp_max or 0)>=25 and e.health.hp_max<=1500
+  and (e.enemy.lives_cost or 1)<5 and (e.nav_path.ni or 999)<=48
+end
+local function dangerous(s,b)
+ local e=b.e
+ local def=threats[b.kind]
+ local now=s.now
+ if not live(e) or s.store.entities[e.id]~=e or not s.R.pack.arsenal.tools.valid(e) then s.elite=nil return end
+ if (e.unit and e.unit.is_stunned) or (b.kind==5 and bound(e)) then
+  b.pos=nil b.repeatAt=nil b.ready=now+1.5 return
+ end
+ if now<b.ready then return end
+ if not b.pos then
+  local near=nearby(s.friends,e.pos,def[3])
+  local target=near[1]
+  if b.kind==2 and not bound(e) then return end
+  if b.kind==3 or b.kind==4 then
+   target=nil
+   for _,u in ipairs(near) do
+    local isolated=#nearby(s.friends,u.pos,def[4],u)==0
+    if (b.kind==3)==isolated then target=u break end
+   end
+  end
+  if not target then return end
+  b.pos=copy(target.pos) b.ready=now+1.6 b.started=now
+  return
+ end
+ local list=nearby(s.friends,b.pos,def[4])
+ if (b.kind~=3 or #list==1) and (b.kind~=4 or #list>1) and (b.kind~=2 or bound(e)) then
+  for i=1,min(#list,def[5]) do
+   local amount=floor(def[6]*mult[s.tier]+.5)
+   hit(s,e,list[i],amount,b.kind>=4 and DAMAGE_MAGICAL or DAMAGE_PHYSICAL)
+   drawLine(s,e.pos,list[i].pos,5)
+  end
+ end
+ if b.kind==6 and not b.repeatAt then
+  b.repeatAt=true b.ready=now+1 b.started=now
+ else b.pos=nil b.repeatAt=nil b.ready=now+6.5 end
+end
+function M.start(R,game)
+ local st=game.store
+ R.banners=nil
+ if st.level_mode~=GAME_MODE_CAMPAIGN or not st.level_idx or not R.pack.levels.profiles()[st.level_idx] then return end
+ local id=st.level_idx
+ R.banners={R=R,game=game,store=st,id=id,total=st.wave_group_total or 0,
+  tight=not R.mission and not R.frontier and (id==11 or id==13 or id==21),
+  offset=R.frontier and 3 or R.mission and 2 or 0,tier=max(1,min(4,st.level_difficulty or 2)),
+  next=0,now=R.time,wave=0,fx={},marked=0}
+end
+function M.tick(R,game,dt)
+ local s=R.banners
+ if not s or s.store~=game.store or game.store.game_outcome or game.store.paused or dt<=0 or R.time<s.next then return end
+ local now=R.time
+ s.now=now s.next=now+.15
+ for i=#s.fx,1,-1 do if now-s.fx[i].ts>.35 then table.remove(s.fx,i) end end
+ local w=s.store.wave_group_number or 0
+ if w>s.wave then
+  s.wave=w s.total=s.store.wave_group_total or s.total
+  s.offer=schedule(s,w)
+  s.opened=now
+ end
+ if s.offer and now-s.opened>18 then s.offer=nil end
+ if not (s.kind or s.offer or s.elite) then return end
+ local tools=R.pack.arsenal.tools
+ s.friends={} s.foes={}
+ local leader
+ for _,e in pairs(s.store.entities) do
+  if e.enemy then
+   if tools.valid(e) and tools.allowed(e,false) then
+    s.foes[#s.foes+1]=e
+    if s.offer and not s.elite and eligible(s,e) and (not leader or e.id<leader.id) then leader=e end
+   end
+  elseif live(e) and not e.health.ignore_damage and R.heroes.is_ally(e) then
+   s.friends[#s.friends+1]=e
+  end
+ end
+ if leader then
+  local n=s.offer
+  s.offer=nil s.marked=s.marked+1
+  s.elite={kind=n,e=leader,ready=now+1}
+  if R.ui and not R.ui.open and (R.ui.noticeEnd or 0)<=now then
+   R.ui.notice=threats[n][1].."   ·   "..threats[n][2] R.ui.noticeEnd=now+3.4
+  end
+ end
+ if s.elite then dangerous(s,s.elite) end
+ if not s.kind then return end
+ local e=s.unit
+ if e and s.store.entities[e.id]~=e and now<s.inserting then return end
+ if live(e) and s.store.entities[e.id]==e then assist(s,e)
+ else
+  s.unit=nil s.mine=nil
+  if not s.respawn then s.respawn=w+1 end
+  if w>=s.respawn and w<=s.total then recruit(s) end
+ end
+end
+
+-- Original insignia above the existing battle sprites. The danger ring stays on the ground.
+local colors={{252,190,88},{112,203,255},{113,245,143},{255,151,82},{253,93,76}}
+local function badge(g,x,y,z,n,enemy)
+ g.push("all") g.translate(x,y) g.scale(z,z)
+ g.setColor(42,22,22,245)
+ g.polygon("fill",-8,-6,8,-6,8,2,0,9,-8,2)
+ g.setColor(unpack(colors[enemy and 5 or n])) g.setLineWidth(1.7)
+ g.line(-7,-5,7,-5,7,2,0,8,-7,2,-7,-5)
+ if n==1 then g.line(0,5,0,-3) g.line(-3,0,0,-3,3,0)
+ elseif n==2 then g.line(-4,-2,4,3) g.line(-4,3,4,-2)
+ elseif n==3 then g.line(0,-3,0,4) g.line(-3,0,3,0)
+ elseif n==4 then g.line(-4,-2,0,4,4,-2)
+ elseif n==5 then g.circle("line",0,0,3)
+ else g.line(2,-4,-2,0,2,0,-2,4) end
+ g.pop()
+end
+function M.draw(R,game)
+ local s=R.banners
+ if not s or game.game_gui.gui_hud_hidden then return end
+ local g=love.graphics
+ local z=game.game_scale*game.camera.zoom
+ local function pin(e,k,enemy)
+  if not live(e) then return end
+  local x,y=game.game_gui:g2s(e.pos)
+  badge(g,x,y-(enemy and 53 or 42)*z,z,k,enemy)
+ end
+ local function ring(p,r,bad)
+  local x,y=game.game_gui:g2s(p)
+  local c=colors[bad and 5 or 2]
+  g.setColor(c[1],c[2],c[3],47) g.ellipse("fill",x,y,r*z,r*z*.75,32)
+  g.setLineWidth(1.8*z) g.setColor(c[1],c[2],c[3],224) g.ellipse("line",x,y,r*z,r*z*.75,32)
+ end
+ g.push("all")
+ pin(s.unit,s.kind,false)
+ if s.mine then ring(s.mine.pos,s.mine.radius,false) end
+ local b=s.elite
+ if b then
+  pin(b.e,b.kind,true)
+  if b.pos then ring(b.pos,threats[b.kind][4],true) end
+ end
+ for _,f in ipairs(s.fx) do
+  local x,y=game.game_gui:g2s(f.a)
+  local u,v=game.game_gui:g2s(f.b)
+  local c=colors[f.key]
+  g.setColor(c[1],c[2],c[3],max(0,215*(1-(R.time-f.ts)/.35)))
+  g.setLineWidth(2*z) g.line(x,y-16*z,u,v-12*z)
+ end
+ g.pop()
+end
+return M
+
+end)()
+
 R.pack.ui=(function()
 local M={}
 local g=love.graphics
@@ -5084,8 +5516,10 @@ local function ready(R,game)
 end
 local function cards(R,game)
     local r={}
-    for _,k in ipairs({"company","arsenal","talents"}) do
-        for _,c in ipairs(R.pack[k].offers(R,game)) do r[#r+1]=c end
+    for _,k in ipairs({"company","banners","arsenal","talents"}) do
+        if R.pack[k] then
+            for _,c in ipairs(R.pack[k].offers(R,game)) do r[#r+1]=c end
+        end
     end
     R.ui.cards=r
     R.ui.page=min(R.ui.page,max(1,math.ceil(#r/4)))
@@ -5783,13 +6217,35 @@ local min,max,floor=math.min,math.max,math.floor
 local families={
     bow={"Стрелки","hunt","sky","fork","pick","rescue"},
     rune={"Магия","arc","drain","solo","spark","ward"},
-    siege={"Артиллерия","shell","crush","scatter","pick","flare"},
-    guard={"Казармы","aid","crush","rescue","ward","charge"},
+    siege={"Артиллерия","shell","crush","scatter","bore","flare"},
+    guard={"Казармы","aid","breakout","cover","triage","charge"},
     n={"Родник","dew","cascade","thorns","sanctuary","tide"},
     b={"Дозорная башня","skewer","falcon","pin","bounty","rear"},
     v={"Огненный маяк","kiln","wildfire","cinder","brand","comet"}
 }
+-- A signature replaces the opening order without removing the four later tools.
+local signatures={
+ ranger="fletch",ranger_kr1="fletch",owl="fletch",
+ crossbows="duet",sniper="duet",musketeer_kr1="duet",
+ sunray_master="lens",arcane_wizard_kr1="lens",
+ forger="exchange",light_priestess="exchange",sorcerer_kr1="exchange",
+ alchemist="bubbles",tesla_kr1="bubbles",culverine="salvo",bfg_kr1="salvo",
+ miners="pickaxe",wildcat="pickaxe",barbarian_kr1="pickaxe",
+ elven_barrack="oath",tree="oath",paladin_kr1="oath"
+}
 local upgrades={
+    bore={"Буровой заряд",95,8,"Бьёт по земле. Чем выше броня цели, тем мощнее пробой."},
+    breakout={"Прорыв",75,6,"В бою щитоносец бьёт до двух врагов у блокирующего бойца."},
+    cover={"Парный дозор",95,7,"Залп из-за плеча раненого союзника, затем перевязка."},
+    triage={"Последний рубеж",115,10,"Спасает одного бойца ниже половины ОЗ. Излишек лечения бьёт по врагу."},
+    fletch={"Оперение",75,6,"Попадает в дальнего. Если в зоне есть летун, добивает его второй стрелой."},
+    duet={"Перекрёсток",85,7,"Выстрел в ближнего и в самую здоровую другую цель. В одиночку пробивает броню."},
+    lens={"Линза",85,7,"Выжигает самую защищённую магией цель, превращая её защиту в чистый урон."},
+    exchange={"Обмен",80,7,"Выстрел от раненого союзника. Без раненых заряд делится между двумя врагами."},
+    bubbles={"Реактив",90,8,"Три взрыва с убывающей силой. Каждый ищет новую соседнюю цель."},
+    salvo={"Разнос",100,8,"Два взрыва у крайних целей. Если они рядом, вместо второго идёт пробой."},
+    pickaxe={"Раскол",75,7,"Бьёт врага в блоке. Без блока достаёт ближайшего и лечит своего бойца."},
+    oath={"Обет",75,7,"Лечит раненого. Если рядом есть враги, выпускает из него защитную волну."},
     skewer={"Стальной вертел",85,6,"Болт летит в дальнюю цель, пробивая до трёх врагов на пути."},
     falcon={"Соколиная охота",70,5,"Сбивает летуна. Второй болт уходит в наземную цель под ним."},
     pin={"В упор",95,6,"Бьёт сквозь броню занятого в бою врага и лечит союзника рядом."},
@@ -5824,6 +6280,12 @@ local upgrades={
 }
 M.upgrades=upgrades
 M.families=families
+function M.options(t)
+    local f=families[t.group]
+    local first=signatures[t.family]
+    if first then return {f[1],first,f[3],f[4],f[5],f[6]} end
+    return f
+end
 function M.start(R)
     R.shop={sites={},list={},scan=0}
 end
@@ -5840,9 +6302,10 @@ end
 local function scan(R)
     local s=R.shop
     local list,keep,empty={},{},{}
-    local function add(k,group,p,e)
+    local function add(k,group,p,e,family)
         local old=s.sites[k]
         local t=old and old.group==group and old or {id=k,group=group,owned={},due={}}
+        t.family=family
         t.p,t.e,t.sleep=p,e,e and disabled(e) or false
         if not keep[k] then list[#list+1]=t end
         keep[k]=t
@@ -5850,8 +6313,8 @@ local function scan(R)
     for _,e in pairs(R.battle.entities) do
         if e.pos and e.tower and not e.pending_removal then
             local k=site(e)
-            local group=R.pack.arsenal.classify(e)
-            if group and not e.tower.sell and not e.tower.destroy then add(k,group,e.pos,e)
+            local group,family=R.pack.arsenal.classify(e)
+            if group and not e.tower.sell and not e.tower.destroy then add(k,group,e.pos,e,family)
             elseif e.tower.type=="holder" or e.tower.sell or e.tower.destroy then empty[k]=true end
         end
     end
@@ -5889,7 +6352,7 @@ function M.buy(R,i)
     scan(R)
     local t=s.target
     if not t or t.id~=id or t.sleep or t.owned[i] or i<1 or i>5 then return false end
-    local def=upgrades[families[t.group][i+1]]
+    local def=upgrades[M.options(t)[i+1]]
     if st.player_gold<def[2] then return false end
     st.player_gold=st.player_gold-def[2]
     t.owned[i]=true t.due[i]=R.time+.35
@@ -6052,12 +6515,24 @@ local function fire(R,t,key,src)
     local s=R.arsenal
     local pos=t.p
     local radius=min(320,tonumber(t.e.attacks and t.e.attacks.range) or 170)
-    local ground=key=="shell" or key=="flare" or key=="crush" or key=="scatter" or key=="charge"
+    local ground=t.group=="siege" or t.group=="guard" or key=="shell" or key=="flare" or key=="crush" or key=="scatter" or key=="charge"
     local g={e=src,key=ground and "forge" or "coil"}
     local from={x=pos.x,y=pos.y+36}
     local force=7+min(18,(R.battle.level_idx or 1))*.6
     local function shot(e,f,d,p) a.ray(s,g,p or from,e,force*f,d or DAMAGE_MAGICAL) end
-    if key=="aid" then
+    if key=="oath" then
+        local u=a.injured(s.allies,pos,radius)
+        if not u then return false end
+        a.heal(s,g,u,force*1.35)
+        a.ring(s,g,u.pos,63,3,force*.85,DAMAGE_MAGICAL)
+        return true
+    elseif key=="triage" then
+        local u=a.injured(s.allies,pos,radius)
+        if not u or u.health.hp*2>=u.health.hp_max then return false end
+        local excess=floor(force*3+.5)-a.heal(s,g,u,force*3)
+        if excess>0 then a.ring(s,g,u.pos,65,1,excess,DAMAGE_TRUE) end
+        return true
+    elseif key=="aid" then
         return a.heal(s,g,a.injured(s.allies,pos,radius),force*1.6)>0
     elseif key=="ward" then
         local n=0
@@ -6072,7 +6547,54 @@ local function fire(R,t,key,src)
     local ls=a.nearby(s.enemies,pos,radius,ground,(key=="pick" or key=="spark" or key=="scatter") and a.stronger or key=="hunt" and a.weakest)
     local e=ls[1]
     if not e then return false end
-    if key=="hunt" then shot(e,1.8,e.health.hp*3<e.health.hp_max and DAMAGE_TRUE or DAMAGE_PHYSICAL)
+    if key=="bore" or key=="lens" then
+        local stat=key=="bore" and "armor" or "magic_armor"
+        for _,v in ipairs(ls) do if (v.health[stat] or 0)>(e.health[stat] or 0) then e=v end end
+        shot(e,1.4+min(.9,max(0,e.health[stat] or 0))*2,DAMAGE_TRUE)
+    elseif key=="pickaxe" or key=="breakout" then
+        for _,v in ipairs(ls) do if a.blocked(v) then e=v break end end
+        if key=="breakout" then
+            if not a.blocked(e) then return false end
+            a.ring(s,g,e.pos,55,2,force*1.45,DAMAGE_PHYSICAL)
+        elseif a.blocked(e) then shot(e,2.1,DAMAGE_TRUE)
+        else shot(e,1.1,DAMAGE_PHYSICAL) a.heal(s,g,a.injured(s.allies,pos,radius),force) end
+    elseif key=="cover" or key=="exchange" then
+        local u=a.injured(s.allies,pos,radius)
+        if u then
+            shot(e,1.55,key=="cover" and DAMAGE_PHYSICAL or DAMAGE_MAGICAL,u.pos)
+            a.heal(s,g,u,force)
+        elseif key=="cover" then return false
+        else
+            shot(e,1.2)
+            if ls[2] then shot(ls[2],1.2) end
+        end
+    elseif key=="salvo" or key=="fletch" then
+        local far=e
+        for _,v in ipairs(ls) do if a.distance(v.pos,pos)>a.distance(far.pos,pos) then far=v end end
+        if key=="salvo" then
+            a.ring(s,g,e.pos,43,2,force,DAMAGE_EXPLOSION)
+            if a.distance(e.pos,far.pos)>86^2 then a.ring(s,g,far.pos,43,2,force,DAMAGE_EXPLOSION)
+            else shot(far,1.3,DAMAGE_TRUE) end
+        else
+            shot(far,1.7,DAMAGE_PHYSICAL)
+            for _,v in ipairs(ls) do if a.flying(v) then shot(v,1.2,DAMAGE_PHYSICAL) break end end
+        end
+    elseif key=="duet" then
+        if not ls[2] then shot(e,2,DAMAGE_TRUE)
+        else
+            local big=ls[2]
+            for i=3,#ls do if a.stronger(ls[i],big) then big=ls[i] end end
+            shot(e,1.4,DAMAGE_PHYSICAL) shot(big,1.4,DAMAGE_PHYSICAL)
+        end
+    elseif key=="bubbles" then
+        local skip={}
+        for i=1,3 do
+            shot(e,2-i*.35,DAMAGE_EXPLOSION)
+            skip[e]=true
+            e=a.nearby(s.enemies,e.pos,66,true,nil,skip)[1]
+            if not e then break end
+        end
+    elseif key=="hunt" then shot(e,1.8,e.health.hp*3<e.health.hp_max and DAMAGE_TRUE or DAMAGE_PHYSICAL)
     elseif key=="pick" then shot(e,2.4,DAMAGE_TRUE)
     elseif key=="solo" then
         if ls[2] then return false end
@@ -6134,7 +6656,7 @@ function M.tick(R,game,dt)
                 if not t.e then resolve(R,t,src) end
                 for i=1,5 do
                     if t.owned[i] and t.due[i]<=R.time then
-                        local key=families[t.group][i+1]
+                        local key=M.options(t)[i+1]
                         local fired=fire(R,t,key,src)
                         t.due[i]=R.time+(fired and upgrades[key][3] or .45)
                     end
@@ -6245,7 +6767,7 @@ function M.draw(R,game,z,w,h,mx,my)
         text(f,"G    Закрыть",l+189,t+303,22,gold,270)
         return
     end
-    local fam=families[v.group]
+    local fam=M.options(v)
     text(f,"<",l+36,t+61,24,gold,30)
     text(f, fam[1].."    "..v.order.."/"..#s.list,l+189,t+61,22,gold,256)
     text(f,">",l+342,t+61,24,gold,30)
@@ -7463,7 +7985,7 @@ return M
 
 end)()
 
-local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","career","workshop","roster","spells","grimoire","legacy","ui"}
+local parts={"levels","roads","land","heroes","arsenal","company","fieldworks","talents","banners","career","workshop","roster","spells","grimoire","legacy","ui"}
 local function setup(game)
     R.game=game
     for _,k in ipairs(parts) do
@@ -7492,7 +8014,7 @@ local function start(game)
             if child==gui.layer_gui and R.battle==game.store then
                 local g=love.graphics
                 g.push("all") g.origin() g.setShader()
-                for _,k in ipairs({"arsenal","fieldworks","company","talents","spells"}) do
+                for _,k in ipairs({"arsenal","fieldworks","company","talents","spells","banners"}) do
                     local m=R.pack[k]
                     if m then call(k..".draw",m.draw,R,game) end
                 end

@@ -322,6 +322,38 @@ local function timeline(packets, known, active)
  return rows
 end
 
+-- Shift small packets within an existing run, preserving every scripted event time.
+-- Alternate pincer and relief instead of speeding up every individual spawn.
+local function cadence(rows,index,wave)
+ if wave<3 or index==13 or index==12 or index==21 or index==10 then return end
+ local length=3+(index+wave)%3
+ local i=1
+ while i<=#rows do
+  local last=i+length-1
+  local ok=last<=#rows
+  if ok then
+   for j=i,last do
+    local c=rows[j]
+    if c.name~="spawn" or not c.wait_time or c.wait_time<=.2 or c.wait_time>5 then ok=false break end
+   end
+  end
+  if ok then
+   local saved=0
+   local bunch=(index+wave)%2==0
+   local rest=bunch and last or i
+   for j=i,last do
+    if j~=rest then
+     local shift=math.min(.42,rows[j].wait_time*.24)
+     rows[j].wait_time=rows[j].wait_time-shift
+     saved=saved+shift
+    end
+   end
+   rows[rest].wait_time=rows[rest].wait_time+saved
+   i=last+1
+  else i=i+1 end
+ end
+end
+M.cadence=cadence
 local function transform(input,idx,alternate)
  local profile=profiles[idx]
  local turns=alternate and raids[idx]
@@ -385,6 +417,7 @@ local function transform(input,idx,alternate)
      end
     end
    end
+   cadence(rows,idx,w)
    for _,row in ipairs(rows) do out[#out+1]=row end
   end
  end
@@ -421,7 +454,10 @@ local vanguard={[1]=true,[2]=true,[3]=true,[4]=true,[5]=true,[6]=true,[9]=true,
 function M.percent(mode,id,d)
  if mode=="base" or not profiles[id] then return 0 end
  local alt=mode=="mission" and missions[id] or mode=="frontier" and (id==3 or id==6)
- return pressure[alt and 4 or tight[id] and 1 or high[id] and 3 or 2][d] or 0
+ local base=pressure[alt and 4 or tight[id] and 1 or high[id] and 3 or 2][d] or 0
+ if not alt and id==13 then return base+(d==1 and 2 or 0) end
+ if not alt and tight[id] then return base+(({2,2,2,0})[d] or 0) end
+ return base+(({2,2,3,3})[d] or 0)
 end
 function M.reserve(hp,pct,screen)
  if hp<10 or hp>1500 then return 0 end

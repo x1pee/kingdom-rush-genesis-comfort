@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 root = Path(__file__).resolve().parents[1]
-stages = {"campaign": range(1, 25), "frontier": (3, 6), "siege": (2, 3, 6, 9, 14, 20, 23)}
+stages = {"campaign": range(1, 25), "frontier": (3, 6), "frontierpass": (3,), "siege": (2, 3, 6, 9, 14, 20, 23)}
 keys = [(mode, number, tier) for mode, numbers in stages.items() for number in numbers for tier in range(1, 5)]
 
 
@@ -67,7 +67,7 @@ def main():
             parser.error("Invalid batch ID")
         matched = False
         for path in paths:
-            m = re.fullmatch(re.escape(prefix) + r"(frontier|siege)?(\d\d)", path.stem)
+            m = re.fullmatch(re.escape(prefix) + r"(frontierpass|frontier|siege)?(\d\d)", path.stem)
             if not m:
                 continue
             matched = True

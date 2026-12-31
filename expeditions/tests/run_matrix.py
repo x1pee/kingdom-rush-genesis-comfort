@@ -26,8 +26,8 @@ if __name__=='__main__':
     assert Path(os.environ["GENESIS_DIR"],"main.kra").is_file()
     cases=[]
     for k in (args.stages or list(map(str,range(1,25)))):
-        tag,num=re.fullmatch(r'(siege|frontier)?([0-9]+)',k).groups()
-        assert 1<=int(num)<=24
+        tag,num=re.fullmatch(r'(siege|frontierpass|frontier)?([0-9]+)',k).groups()
+        assert 1<=int(num)<=24 and (tag!="frontierpass" or int(num)==3)
         cases.append((tag or '',int(num)))
     assert len(set(cases))==len(cases)
     with cf.ThreadPoolExecutor(max_workers=args.jobs) as pool:
