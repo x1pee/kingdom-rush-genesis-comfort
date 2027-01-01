@@ -1,0 +1,179 @@
+"""Offline release checks. Pass the path to your own Windows installation."""
+import argparse
+from pathlib import Path
+import sys
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / "heroes"))
+from lua_runtime import run
+
+args = argparse.ArgumentParser(description=__doc__)
+args.add_argument("game", type=Path)
+game = args.parse_args().game
+build = (root / "build/GenesisComfort.lua").read_text("utf-8-sig")
+for legacy in ("R.pack.ui", "R.pack.arsenal", "R.pack.heroes", "R.pack.company",
+               "R.pack.spells", "R.pack.talents", "R.pack.legacy", "R.pack.workshop",
+               "R.pack.career", "R.pack.banners", "R.pack.fieldworks", "R.pack.grimoire",
+               "R.pack.roster", "draw_recovery", "В бою  +", "Капитан"):
+    assert legacy not in build, legacy
+
+setup = r"""
+FPS, F_FRIEND, F_ENEMY, GAME_MODE_CAMPAIGN = 30, 1, 2, 1
+local stats=balance()
+local modes, moves, width, height, x, y = 0,0,3440,1440,0,0
+local flags={borderless=true,fullscreen=false,vsync=1,display=1}
+local exact,fail=false,false
+local stage
+local gui={update=function()end}
+local game={game_gui=gui}
+main={params={}}
+love={graphics={getDimensions=function()return width,height end},
+ filesystem={isFile=function(path)return exact and path=="ComfortExactSize.txt" end},
+ window={
+  getMode=function()return width,height,flags end,
+  getDesktopDimensions=function()return 3440,1440 end,
+  getPosition=function()return x,y,1 end,
+  setPosition=function(a,b,display)assert(display==1) moves=moves+1 x,y=a,b end,
+  setMode=function(w,h,f)
+   assert(f.borderless and not f.fullscreen and f.vsync and h==1440)
+   modes=modes+1
+   if fail and w>3440 then return false end
+   flags,width,height=f,w,h
+   return true
+  end}}
+for _,k in ipairs({"features","storage_io_generic","utils","klua.vector","entity_db","wave_db"}) do
+ package.loaded[k]={}
+end
+package.loaded["data.balance.balance"]=stats
+package.loaded.game=game
+package.loaded["hump.signal"]={register=function(k,fn) if k=="game-start" then stage=fn end end}
+local function up(f,key)
+ for i=1,100 do local k,v=debug.getupvalue(f,i) if k==key then return v end end
+ error(key)
+end
+local mod=(function()
+"""
+checks = r"""
+end)()
+local R=mod.expedition
+assert(R.version=="0.7.1" and not R.frontier and not R.mission)
+local M=R.pack.recovery
+mod:init()
+mod:init()
+assert(modes==1 and moves==1 and x==-1 and y==0 and width==3442 and height==1440)
+local video=up(mod.init,"set_borderless_video")
+video()
+assert(modes==1 and moves==1)
+local begin=up(stage,"start")
+local function battle()
+ game.store={tick_ts=0,entities={},level_idx=1,level_mode=1,level_difficulty=2}
+ begin(game)
+ assert(not next(R.failed))
+ return game.store
+end
+local s=battle()
+local function unit(id,hp)
+ return {template_name=id,hero={},health={hp=10,hp_max=hp},regen={health=6}}
+end
+local function advance(n,fps)
+ for i=1,n do
+  s.tick_ts=s.tick_ts+1/fps
+  gui:update()
+  gui:update()
+  assert(not next(R.failed),R.failed["recovery.tick"])
+ end
+end
+local total=0
+local low,high=100,0
+for id,b in pairs(stats.heroes) do
+ if id:match("^hero_") then
+  total=total+1
+  for _,lvl in ipairs({1,10}) do
+   local e=unit(id,b.hp_max[lvl])
+   s.entities={e}
+   local r=assert(M.rate(e),id)
+   low,high=math.min(low,r),math.max(high,r)
+   if id=="hero_bolin" then assert(r==.5) end
+   if id=="hero_zefira" then assert(r==.8) end
+   assert(r>0 and (r*10)%1==0)
+   advance(5*30,30)
+   e.melee={target_id=12}
+   advance(5*200,200)
+   e.melee.target_id=nil
+   e.motion={moving=true}
+   advance(10*60,60)
+   assert(e.health.hp==10+20*r and M.rate(e)==r and e.regen.health==0,id)
+   local old=e.health.hp
+   s.paused=true advance(90,30) s.paused=false
+   assert(e.health.hp==old)
+  end
+ end
+end
+assert(total==15 and low==.5 and high==3.5)
+local b=unit("hero_bolin",190)
+local ally={soldier={},health={hp=20,hp_max=100}}
+local foe=unit("hero_gerald",100)
+foe.enemy={}
+local hostile=unit("hero_gerald",100)
+hostile.vis={flags=2}
+local heal={aura={source_id=1},regen={health=10}}
+local gone=unit("hero_gerald",100)
+gone.pending_removal=true
+local dead=unit("hero_gerald",100)
+dead.health.dead=true
+s.entities={b,ally,foe,hostile,heal,gone,dead}
+b.health.hp=190
+advance(180,30)
+assert(M.rate(b)==.5 and b.health.hp==190 and ally.health.hp==25)
+assert(foe.health.hp==10 and foe.regen.health==0 and hostile.health.hp==10)
+assert(heal.regen.health==10 and dead.health.hp==10 and gone.health.hp==10)
+b.health.hp=185
+advance(59,30) assert(b.health.hp==185)
+advance(1,30) assert(b.health.hp==186)
+advance(30,30) b.health.dead=true advance(60,30)
+b.health.dead=false advance(30,30) assert(b.health.hp==186)
+s=battle()
+s.entities={b}
+advance(30,30) assert(b.health.hp==186)
+advance(30,30) assert(b.health.hp==187)
+advance(300,30) assert(b.health.hp==190)
+assert(modes==1 and moves==1)
+local calls={}
+local font={getWidth=function()return 102 end,getHeight=function()return 40 end}
+local g={setFont=function(f)assert(f==font)end,setColor=function()end,
+ print=function(text,px,py,angle,k)
+   assert(px>=128 and px+102*k<=162 and py>=35.5 and py+k*40<=54.7)
+   calls[#calls+1]=text
+ end}
+M.draw(g,font,b,true)
+assert(#calls==5 and calls[5]=="+0,5")
+M.draw(g,font,b,false)
+assert(calls[10]=="+0.5")
+M.draw(g,font,dead,true)
+assert(#calls==10)
+-- Exercise the drawing hook in the packaged script, including selection and hiding.
+package.loaded["klove.font_db"]={f=function()return font end}
+local draws=0
+local bar={size={x=390,y=59},ci=function()end,_draw_children=function()draws=draws+1 end}
+gui.window={ci=function(_,id)if id=="infobar_view" then return bar end end}
+gui.locale_at_requirement="ru"
+gui.selected_entity=b
+love.graphics=setmetatable(g,{__index=function()return function()end end})
+up(stage,"bind_hero_panel")(game)
+bar:_draw_children()
+assert(draws==1 and #calls==15 and calls[15]=="+0,5" and gui.comfort_panel_hit)
+gui.selected_entity=nil
+bar:_draw_children()
+assert(draws==2 and #calls==15)
+gui.selected_entity=b
+gui.gui_hud_hidden=true
+bar:_draw_children()
+assert(draws==3 and #calls==15)
+gui.gui_hud_hidden=false
+exact=true video()
+assert(width==3440 and x==0)
+exact,fail=false,true video()
+assert(width==3440 and x==0 and flags.borderless and flags.vsync)
+return "OK - 15 heroes x 2 levels, combat/idle/movement, pause, fractional HP, cap, death, restart, allies, HUD and borderless startup"
+"""
+print(run(game, setup + build + checks, [("balance", "kr6/data/balance/balance.lua")]))

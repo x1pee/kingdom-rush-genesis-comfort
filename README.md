@@ -1,12 +1,12 @@
-# Kingdom Rush Genesis Comfort 1.1.2
+# Kingdom Rush Genesis Comfort 1.1.3
 
-A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Tested with v3.00.018 at 3440 × 1440. It uses the game's own Lua extension point, UI textures and localized balance data.
+A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Targets v3.00.018 on ultrawide displays. It uses the game's own Lua extension point, UI textures and localized balance data.
 
-## Expeditions beta
+## Campaign balance hotfix
 
-[Download Expeditions 0.7.0 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.7.0.zip) · [Install and play](expeditions/README.md)
+[Download Expeditions 0.7.1 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.7.1.zip) · [Install and play](expeditions/README.md)
 
-An optional campaign overhaul with separate save profiles and a Russian interface. Version 0.7.0 adds a standalone map, four controllable companions, 16 squad orders and six enemy specializations. Each supported tower has five workshop slots. [Read the offline verification notes](expeditions/analysis/verification-070.md). Extract the complete archive to install it. For the standalone Comfort mod, use the root Lua file and the steps below.
+Use `expeditions/build/GenesisComfort.lua` for adjusted waves and permanent hero recovery on the native health bar. The campaign keeps the original roster, towers, spells and upgrades. Standalone maps have their own launch shortcuts. [Offline checks](expeditions/tests/hotfix.py) cover all 15 hero templates, healing and display logic. The root script provides just the standalone Comfort controls and video changes.
 
 ## Installation
 
@@ -47,4 +47,4 @@ Launch normally. The mod fits a borderless window to your display, enables VSync
 
 Close the game, remove `GenesisComfort.lua`, and restore your backed-up settings. Keep your current save slots to retain progress.
 
-Version 1.1.1 leaves an 8-pixel desktop margin on each side of the borderless window to avoid full-output window coverage. VSync stays enabled. To restore edge-to-edge, create an empty `ComfortEdgeToEdge.txt` in the active game profile and relaunch.
+The 1.1.3 window extends one pixel past each horizontal edge to avoid an exact monitor-sized surface. This workaround for intermittent black frames has only been checked offline. To use exact desktop dimensions, create an empty `ComfortExactSize.txt` in the active profile and relaunch.
