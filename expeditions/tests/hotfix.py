@@ -20,6 +20,12 @@ for legacy in ("R.pack.ui", "R.pack.arsenal", "R.pack.heroes", "R.pack.company",
 setup = r"""
 FPS, F_FRIEND, F_ENEMY, GAME_MODE_CAMPAIGN = 30, 1, 2, 1
 local stats=balance()
+package.loaded["strings.ru"]=russian()
+package.loaded["strings.en"]={}
+local loc=locale()
+package.loaded.i18n=loc
+loc.load_locale("en")
+loc.load_locale("ru")
 local modes, moves, width, height, x, y = 0,0,3440,1440,0,0
 local flags={borderless=true,fullscreen=false,vsync=1,display=1}
 local exact,fail=false,false
@@ -56,7 +62,7 @@ local mod=(function()
 checks = r"""
 end)()
 local R=mod.expedition
-assert(R.version=="0.8.1" and not R.frontier and not R.mission)
+assert(R.version=="0.9.0" and not R.frontier and not R.mission)
 local M=R.pack.recovery
 mod:init()
 mod:init()
@@ -94,7 +100,7 @@ for id,b in pairs(stats.heroes) do
    s.entities={e}
    local r=assert(M.rate(e),id)
    low,high=math.min(low,r),math.max(high,r)
-   if lvl==1 and id=="hero_bolin" then assert(r==.5) end
+   if lvl==1 and id=="hero_bolin" then assert(r==.4) end
    if lvl==1 and id=="hero_zefira" then assert(r==.8) end
    assert(r>0 and (r*10)%1==0)
    for j=1,5 do
@@ -119,7 +125,7 @@ for id,b in pairs(stats.heroes) do
   end
  end
 end
-assert(total==15 and low==.5 and high==5.1)
+assert(total==15 and low==.4 and high==5.1)
 s=battle()
 local b=unit("hero_bolin",190)
 local boss=unit("test_boss",10000)
@@ -129,15 +135,15 @@ local soldier={health={hp=20,hp_max=200},soldier={tower_id=5,target_id=2}}
 local barracks={tower={type="knights",level=4}}
 s.entities={b,boss,summon,soldier,barracks}
 advance(10*30,30)
-assert(b.health.hp==25 and M.rate(b)==2.5,"5x rest")
+assert(b.health.hp==15 and M.rate(b)==.6,"sniper rest")
 assert(boss.health.hp==65 and M.rate(boss)==5.5 and summon.health.hp==34)
 assert(soldier.health.hp==98 and M.rate(soldier)==13)
-b.health.hp=24
+b.health.hp=14
 advance(1,30)
-assert(M.rate(b)==.5 and b.health.hp==24)
-advance(5*30,30) assert(M.rate(b)==2.5)
+assert(M.rate(b)==.4 and b.health.hp==14)
+advance(5*30,30) assert(M.rate(b)==.6)
 b.regen.last_hit_ts=s.tick_ts
-advance(1,30) assert(M.rate(b)==.5)
+advance(1,30) assert(M.rate(b)==.4)
 s=battle()
 local ally={soldier={},health={hp=20,hp_max=100}}
 local foe=unit("hero_gerald",1000)
@@ -152,18 +158,18 @@ dead.health.dead=true
 s.entities={b,ally,foe,hostile,heal,gone,dead}
 b.health.hp=190
 advance(180,30)
-assert(M.rate(b)==.5 and b.health.hp==190 and ally.health.hp==28)
+assert(M.rate(b)==.4 and b.health.hp==190 and ally.health.hp==28)
 assert(foe.health.hp==16 and foe.regen.health==0 and hostile.health.hp==10)
 assert(heal.regen.health==10 and dead.health.hp==10 and gone.health.hp==10)
 b.health.hp=185
-advance(59,30) assert(b.health.hp==185)
+advance(74,30) assert(b.health.hp==185)
 advance(1,30) assert(b.health.hp==186)
 advance(30,30) b.health.dead=true advance(60,30)
 b.health.dead=false advance(30,30) assert(b.health.hp==186)
 s=battle()
 s.entities={b}
 advance(30,30) assert(b.health.hp==186)
-advance(30,30) assert(b.health.hp==187)
+advance(45,30) assert(b.health.hp==187)
 advance(300,30) assert(b.health.hp==190)
 assert(modes==1 and moves==1)
 local calls={}
@@ -174,9 +180,9 @@ local g={setFont=function(f)assert(f==font)end,setColor=function()end,
    calls[#calls+1]=text
  end}
 M.draw(g,font,b,true)
-assert(#calls==5 and calls[5]=="+0,5")
+assert(#calls==5 and calls[5]=="+0,4")
 M.draw(g,font,b,false)
-assert(calls[10]=="+0.5")
+assert(calls[10]=="+0.4")
 M.draw(g,font,dead,true)
 assert(#calls==10)
 -- Exercise the drawing hook in the packaged script, including selection and hiding.
@@ -189,7 +195,7 @@ gui.selected_entity=b
 love.graphics=setmetatable(g,{__index=function()return function()end end})
 up(stage,"bind_hero_panel")(game)
 bar:_draw_children()
-assert(draws==1 and #calls==15 and calls[15]=="+0,5" and gui.comfort_panel_hit)
+assert(draws==1 and #calls==15 and calls[15]=="+0,4" and gui.comfort_panel_hit)
 gui.selected_entity=nil
 bar:_draw_children()
 assert(draws==2 and #calls==15)
@@ -208,7 +214,7 @@ for _,fps in ipairs({30,60,144,200}) do
  advance(5*fps-1,fps)
  assert(M.rate(h)==5.1 and h.health.hp==35)
  advance(1,fps)
- assert(M.rate(h)==25.5)
+ assert(M.rate(h)==32.6)
  local text
  local metrics={getWidth=function(_,str)return #str*28 end,getHeight=function()return 40 end}
  local paint={setColor=function()end,setFont=function()end,
@@ -216,16 +222,16 @@ for _,fps in ipairs({30,60,144,200}) do
    assert(x>=127 and x+metrics:getWidth(str)*k<=162 and y>=35.5 and y+k*40<=54.7)
    text=str
   end}
- M.draw(paint,metrics,h,true) assert(text=="+25,5")
- M.draw(paint,metrics,h,false) assert(text=="+25.5")
+ M.draw(paint,metrics,h,true) assert(text=="+32,6")
+ M.draw(paint,metrics,h,false) assert(text=="+32.6")
  advance(5*fps,fps)
- assert(h.health.hp==163)
+ assert(h.health.hp==198)
  h.health.hp=h.health.hp-10
  h.regen.last_hit_ts=s.tick_ts+1/fps
  advance(1,fps)
  M.draw(paint,metrics,h,true) assert(text=="+5,1")
  advance(5*fps-1,fps) assert(M.rate(h)==5.1)
- advance(1,fps) assert(M.rate(h)==25.5)
+ advance(1,fps) assert(M.rate(h)==32.6)
 end
 s=battle()
 exact=true video()
@@ -235,4 +241,4 @@ assert(width==3440 and x==0 and flags.borderless and flags.vsync)
 return "OK - 15 heroes x 2 levels, combat/idle/movement, pause, fractional HP, cap, death, restart, allies, HUD and borderless startup"
 """
 checks = checks.replace('local total=0', "do\n" + (root / "tests/tactics.lua").read_text("utf8") + "\nend\ns=battle()\nlocal total=0")
-print(run(game, setup + build + checks, [("balance", "kr6/data/balance/balance.lua")]))
+print(run(game, setup + build + checks, [("balance", "kr6/data/balance/balance.lua"),("locale","all/i18n.lua"),("russian","_assets/kr6-desktop/strings/ru.lua")]))

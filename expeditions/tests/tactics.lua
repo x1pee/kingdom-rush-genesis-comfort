@@ -93,7 +93,8 @@ game.comfort_routes[a]=nil game.comfort_orders[a]={target=f,holding=true}
 step(.2) assert(not a.nav_rally.new)
 game.comfort_orders[a]=nil
 AI.manual(a,true)
-step(2) assert(not a.nav_rally.new)
+step(.11) assert(a.nav_rally.new,"release to AI")
+a.nav_rally.new=false
 AI.manual(a,false)
 a.unit.is_stunned=true
 step(2) assert(not a.nav_rally.new)
@@ -274,19 +275,20 @@ do
  up(stage,"bind_battle")(game)
  local order=up(gui.mousepressed,"order_selected")
  local ground=up(order,"ground_order")
- for _,key in ipairs({"s","ы","Ы"}) do
+ for _,key in ipairs({"s","ы","Ы","и","И"}) do
   a,f=hammer()
   gui.selected_entity=a
   step(.11)
   s.entities[2]=nil
-  check("hold key "..key,gui:keypressed(key,false))
+  check("release key "..key,gui:keypressed(key,false))
   arrive(a)
   s.entities[2]=f f.pos.x=a.pos.x+25
+  a.hero.skills.skill_a.disabled=true
   step(.5)
-  check("hold kept "..key,not a.nav_rally.new)
+  check("auto resumed "..key,a.nav_rally.new and gap(a.nav_rally.pos,f.pos)>70)
   local _,rejected=ground(game,{},empty)
   step(1)
-  check("invalid click keeps hold",not rejected and not a.nav_rally.new)
+  check("invalid click preserves AI move",not rejected and a.nav_rally.new)
   gui.c_set_rally=function()
    a.nav_rally.center=v(400,370) a.nav_rally.pos=v(400,370) a.nav_rally.new=true
    a.motion.arrived=false
@@ -308,8 +310,246 @@ s.paused=true step(9)
 check("no movement on pause",not a.nav_rally.new)
 s.paused=false a.health.hp=50
 step(.1)
-check("pause time excluded",M.rate(a)==.5 and a.health.hp==50)
+check("pause time excluded",M.rate(a)==.4 and a.health.hp==50)
 print("Additional movement, order and hit-clock checks",passed)
+end
+
+-- Gates, volley pressure, native spells, combat modifiers and journals.
+do
+local count=0
+local function check(ok,msg) assert(ok,msg) count=count+1 end
+local prev=package.loaded.path_db
+local P={paths={{ { } },{ { } }},average_node_dist=6}
+for i=1,151 do
+ P.paths[1][1][i]=v(60+i*6,360)
+ P.paths[2][1][i]=v(980-i*6,110)
+end
+function P:get_end_node()return 151 end
+function P:get_visible_end_node()return 143 end
+function P:nodes_to_goal(pi,spi,ni)return 151-ni end
+package.loaded.path_db=P
+F_BLOCK=4 F_FLYING=16
+local function lane(f,i,pi)
+ pi=pi or 1
+ f.nav_path={pi=pi,spi=1,ni=i}
+ f.pos=P.paths[pi][1][i]
+end
+a,f=stage_pair("hero_zefira",860)
+lane(f,128)
+a.health.hp=12
+step(.11)
+check(R.jobs[a].guard and a.nav_rally.new and gap(a.nav_rally.pos,f.pos)<62,"last stand overrides low hp")
+arrive(a) a.soldier.target_id=f.id f.enemy.blockers={a.id}
+step(.5)
+check(not a.nav_rally.new,"do not kite out of the last block")
+local knight={id=3,soldier={tower_id=99,target_id=2},pos=f.pos,melee={},health={hp=150,hp_max=200}}
+s.entities[3]=knight f.enemy.blockers={3}
+step(.5)
+check(R.jobs[a].cover==knight and not R.jobs[a].guard and a.nav_rally.new,"yield to knight")
+arrive(a)
+knight.health.dead=true
+step(.5)
+check(R.jobs[a].guard,"fallen blocker")
+knight.health.dead=false knight.reinforcement={ts=0,duration=s.tick_ts+.33}
+step(.12)
+check(R.jobs[a].guard,"expiring reinforcement")
+f.vis={flags=F_FLYING}
+step(.5) check(not R.jobs[a].guard,"cannot block air")
+f.vis={bans=F_BLOCK} step(.2) check(not R.jobs[a].guard,"cannot block immunity")
+a,f=stage_pair("hero_gerald",860)
+lane(f,132)
+local z=actor("hero_zefira") z.id=3
+s.entities[3]=z
+step(.12)
+check(R.jobs[a].guard and not R.jobs[z].guard,"one blocker")
+local other=enemy(110) other.id=4 lane(other,130,2) s.entities[4]=other
+step(.2)
+check(R.jobs[a].guard and R.jobs[z].guard and R.jobs[a].f~=R.jobs[z].f,"two exits")
+a,f=stage_pair("hero_illiana",850)
+a.pos=v(90,360) a.nav_rally.center=a.pos lane(f,113)
+step(.11)
+check(a.nav_rally.new and gap(a.nav_rally.pos,f.pos)<165 and a.nav_rally.pos.x>400,"rotate across map")
+a,f=stage_pair("hero_malik",850) lane(f,133)
+game.comfort_routes[a]={{}}
+step(.11) check(not a.nav_rally.new,"never hijack queued order")
+game.comfort_routes[a]=nil
+package.loaded.path_db=prev
+local function archer(x,id)
+ local u=enemy(x) u.id=id
+ local b=stats.enemies.shadow_order.shadow_archer.ranged_attack
+ u.ranged={attacks={{min_range=b.min_range,max_range=b.max_range,cooldown=b.cooldown,ts=-10}}}
+ return u
+end
+for id,p in pairs(AI.profiles) do
+ a=stage_pair(id,320)
+ f=archer(317,2)
+ s.entities[2]=f s.entities[3]=archer(325,3) s.entities[4]=archer(330,4)
+ s.entities[5]={bullet={target_id=1,source_id=2}}
+ step(.12)
+ check(a.nav_rally.new and a.nav_rally.pos.x>460 and gap(a.nav_rally.pos,f.pos)>150,id.." crossfire")
+end
+a,f=stage_pair("hero_bolin",695)
+s.entities[3]=enemy(713) s.entities[4]=enemy(701)
+local bomb=stats.heroes.hero_bolin.skill_a
+local mortar={min_range=bomb.min_range,max_range=bomb.max_range,min_targets=bomb.min_targets,cooldown=bomb.cooldown,ts=-20}
+a.timed_attacks={list={mortar}}
+step(.12)
+check(not a.nav_rally.new and mortar.ts==-20,"mortar window")
+mortar.ts=s.tick_ts
+s.entities[2].pos.x=485
+step(.2) check(not a.nav_rally.new,"mortar windup")
+step(.7) check(a.nav_rally.new,"kite after mortar")
+
+local function apply(u,t,amount)
+ s.damage_queue={{source_id=u.id,target_id=t.id,damage_applied=amount}}
+ R.pack.service.damage(R,s)
+ R.pack.service.damage(R,s)
+end
+for name in pairs(AI.profiles) do
+ a,f=stage_pair(name,490)
+ a.hero.skills={skill_a={level=2},skill_b={level=2}}
+ a.unit.damage_factor=1.5
+ a.health.hp=math.floor(a.health.hp_max*.45)
+ a.soldier.target_id=2
+ local base=M.rate(a)
+ step(.1)
+ check(math.abs(a.unit.damage_factor-1.2)<.00001,"rookie damage")
+ apply(a,f,15) apply(f,a,8)
+ local second=enemy(name=="hero_drakkan" and 546 or 608) second.id=3
+ s.entities[3]=second
+ if name=="hero_faustus" then second.health.hp=0 end
+ apply(a,second,12)
+ if name=="hero_osnir" then a.motion.arrived=false end
+ if name=="hero_illiana" then R.roster[a].hit=nil end
+ step(.15)
+ check(M.rate(a)>base,name.." signature missing")
+ check(R.roster[a].done==27 and R.roster[a].taken==8,"deduplicate")
+ local hp=a.health.hp_max
+ for i=1,12 do apply(a,f,330) end
+ step(.18)
+ check(R.roster[a].rank==5 and a.health.hp_max>hp and math.abs(a.unit.damage_factor-1.86)<.00001,"rank progression")
+ local full=a.health.hp_max
+ step(.25) check(a.health.hp_max==full,"no stacking")
+ a.health.dead=true step(.11) a.health.dead=false step(.11)
+ check(R.roster[a].rank==5,"rank retained on revival")
+end
+s=battle()
+check(not next(R.roster),"battle reset")
+local q={template_name="soldier_reinforcement_base",soldier={},reinforcement={},level=1,health={hp=15,hp_max=40,armor=0}}
+local k={soldier={tower_id=3,target_id=4},health={hp=100,hp_max=180}}
+local t={tower={level=4,type="knights"},powers={skill_a={level=0},skill_b={level=0}}}
+s.entities={q,k,t}
+step(.12)
+local beforeQ,beforeK=M.rate(q),M.rate(k)
+q.level=3 q.health.hp_max=46 q.health.armor=.4
+t.powers.skill_a.level=1 t.powers.skill_b.level=2
+step(.12)
+check(M.rate(q)>beforeQ and M.rate(k)>beforeK,"barracks and Q scale")
+for level=1,3 do
+ local key="TOWER_KNIGHTS_4_SKILL_A_"..level.."_DESCRIPTION"
+ local msg=loc.msgs.ru[key]
+ check(msg:find(level*2 .." ОЗ/с") and msg:find(level*3 .." ОЗ/с") and not msg:find("%%"),"resilience tooltip")
+ check(loc.msgs.en[key]:find(level*3 .." HP/s") and stats.towers.knights.skill_b.price[level]==180,"price and English")
+ local u={template_name="soldier_knights_lvl4",soldier={},powers={skill_b={level=level}},
+    timed_attacks={list={{disabled=false,hp_ptg=stats.towers.knights.skill_b.hp_ptg[level]}}},
+    health={hp=120,hp_max=200}}
+ s=battle() s.entities={u} step(.11)
+ check(M.rate(u)==1.6+level*2 and u.timed_attacks.list[1].disabled and u.timed_attacks.list[1].hp_ptg==0,"replace burst")
+ u.soldier.target_id=10 step(.11)
+ check(M.rate(u)==1.6+level*3,"resilience block")
+ u.soldier.target_id=nil step(5.1)
+ check(M.rate(u)==8+level*2,"no quintuple perk")
+end
+a,f=stage_pair("hero_bolin",595)
+local shot=a.ranged.attacks[1]
+shot.animation="shoot" shot.bullet="test_shot" shot.ts=0
+local sprite={ts=0,name="shoot"}
+a.render={sprites={sprite}}
+step(.11)
+check(sprite.ts==0,"windup intact")
+s.entities[3]={template_name="test_shot",bullet={target_id=2,source_id=1}}
+step(.2)
+check(math.abs(sprite.ts+.1)<.00001 and shot.ts==0,"three confirmed frames only")
+step(.11) check(math.abs(sprite.ts+.1)<.00001,"no repeat")
+a,f=stage_pair("hero_gerald",489)
+local sword=a.melee.attacks[1]
+sword.animation="attack" sword.ts=0
+sprite={ts=0,name="attack"}
+a.render={sprites={sprite}}
+step(.12) apply(a,f,10) step(.22)
+check(math.abs(sprite.ts+2/30)<.00001 and sword.ts==0,"confirmed melee tail")
+sprite.ts=s.tick_ts sprite.name="skill_1"
+sword.animation=sprite.name sword.ts=s.tick_ts
+apply(a,f,10) step(.45)
+check(sword.ts==sprite.ts,"native cast remains unchanged")
+sprite.ts=s.tick_ts sprite.name="attack" sword.animation="attack" sword.hit_times={.15,.5}
+sword.ts=s.tick_ts apply(a,f,10) step(.4)
+check(sword.ts==sprite.ts,"multi-hit protected")
+a,f=stage_pair("hero_gerald",489)
+a.motion.max_speed=60 a.soldier.target_id=2
+step(.11) a.melee.attacks[1].ts=s.tick_ts step(.11) step(.3)
+check(math.abs(a.motion.max_speed-73.2)<.01,"accelerate retreat")
+arrive(a) step(.19)
+check(a.motion.max_speed==60,"restore on arrival")
+step(1)
+check(a.nav_rally.new and math.abs(a.motion.max_speed-79.2)<.01,"faster reversal")
+AI.manual(a,false)
+check(a.motion.max_speed==60,"manual cancels burst")
+a,f=stage_pair("hero_bolin",505) a.motion.max_speed=60
+step(.11)
+a.motion.max_speed=33 step(.6)
+check(a.motion.max_speed==33,"preserve external speed")
+local oldTerrain=TERRAIN_NOWALK
+TERRAIN_NOWALK=256
+grid.cell_type=function(self,x,y) if x<=453 and x>=446 then return 257 end return 1 end
+a,f=stage_pair("hero_gerald",489)
+a.health.hp=12 step(.12)
+check(not a.nav_rally.new or a.nav_rally.pos.x>453,"do not cut through forbidden grass")
+grid.cell_type=nil TERRAIN_NOWALK=oldTerrain
+local expected={
+    hero_bolin=0.6,
+    hero_illiana=1.5,
+    hero_zefira=2.8,
+    hero_myriath=3.4,
+    hero_ashbite=2.2,
+    hero_faustus=2.4,
+    hero_drakkan=3.2,
+    hero_osnir=4.4,
+    hero_princess=5.7,
+    hero_oni=8.2,
+    hero_connor=9.9,
+    hero_ignus=12.3,
+    hero_gerald=21,
+    hero_rhodes=24,
+    hero_malik=22.4,
+}
+for name,rate in pairs(expected) do
+ s=battle()
+ a=actor(name) a.health.hp=10 s.entities={a}
+ step(.1)
+ local slow=M.rate(a)
+ step(4.89) check(M.rate(a)==slow,"early rest "..name)
+ step(.01) check(M.rate(a)==rate,"rest "..name)
+ a.health.hp=a.health.hp-2
+ step(.1) check(M.rate(a)==slow,"reset "..name)
+end
+local fs=love.filesystem
+local data={}
+love.filesystem={isFile=function(n)return data[n]~=nil end,write=function(n,b)data[n]=b return true end,
+ append=function(n,b)data[n]=data[n]..b return true end,read=function(n,len)return data[n]:sub(1,len)end}
+a,f=stage_pair("hero_bolin",490)
+step(.11) apply(a,f,50) apply(f,a,15) step(2)
+local journal="Genesis-AI.log"
+local lines=data[journal]
+check(lines:find("battle") and lines:find("hurt") and lines:find("hit") and lines:find("to="),"decision log")
+R.trace.size=768*1024
+s.lives=17 step(2.1)
+check(data["Genesis-AI.previous.log"]==lines and data[journal]:find("lives"),"rotate journal")
+s.game_over=true step(.1)
+check(data[journal]:find("end"),"flush at end")
+love.filesystem=fs
+s=battle()
+print("Defense, ranged pressure, veterancy, recovery and replay journal",count)
 end
 
 -- A repeatable timing model, not an engine playthrough. Same hero and pursuer

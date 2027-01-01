@@ -1,4 +1,4 @@
-local R={pack={},failed={},version="0.8.1"}
+local R={pack={},failed={},version="0.9.0"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -16,6 +16,7 @@ end
 -- @MODULES@
 local function setup(game)
     R.game=game
+    call("recovery.strings",R.pack.recovery.strings)
     call("levels.install",R.pack.levels.install,R)
     if R.frontier then call("roads.install",R.pack.roads.install,R) end
 end
@@ -27,6 +28,8 @@ local function start(game)
     end
     call("levels.start",R.pack.levels.start,R,game)
     if R.frontier then call("land.start",R.pack.land.start,R,game) end
+    R.pack.trace.start(R,st)
+    call("service.start",R.pack.service.start,R,st)
     R.pack.recovery.start(R)
     R.pack.tactics.start(R)
     if gui._expedition then return end
@@ -38,10 +41,16 @@ local function start(game)
         if not s or R.battle~=s or not s.tick_ts then return end
         local dt=s.tick_ts-R.time
         R.time=s.tick_ts
-        if s.paused or dt<=0 or s.game_over==true then return end
+        if s.game_over==true then
+            call("trace.tick",R.pack.trace.tick,R,s,true)
+            return
+        end
+        if s.paused or dt<=0 then return end
+        call("service.tick",R.pack.service.tick,R,s)
         if R.frontier then call("land.tick",R.pack.land.tick,R,game,dt) end
         call("recovery.tick",R.pack.recovery.tick,R,s,dt)
         call("tactics.tick",R.pack.tactics.tick,R,game)
+        call("trace.tick",R.pack.trace.tick,R,s)
     end
 end
 mod.expedition=R

@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.8.1
+# Genesis Expeditions 0.9.0
 
 Balance update for Kingdom Rush Genesis 3.00.018 on Windows. The campaign uses the original roster, towers, spells, upgrades and menus. The wave adjustments, Comfort controls and lower hero panel remain. No extra menus or hotbar are required.
 
 ## Install on Windows
 
-Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.8.1.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
+Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.0.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
 
 * **Normal game shortcut** — follow the [profile instructions](../README.md#installation) with `expeditions/build/GenesisComfort.lua`. This replaces the previous custom script in the active game profile. Keep your save slots and settings.
 * **Expeditions shortcuts** — open PowerShell in the extracted `expeditions` folder and run the command below with your game directory. This installer updates separate profiles only. Existing profiles keep their saves. New profiles start with copies of available slots. If you play both ways, update both installations.
@@ -15,23 +15,25 @@ Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-gene
 
 Open `outputs\Expeditions` in the parent folder. **Кампания** runs the campaign. The ten standalone scenarios remain available through their own shortcuts. **Выбор сложности** provides four difficulty variants. Custom maps load only in their dedicated profiles. Progress from a separate profile stays there.
 
-## Changes in 0.8.1
+## Battle initiative
 
-Automatic approaches now stop or turn back if an isolated target gains support or the route becomes unsafe. A second attacker can trigger a retreat while a hero is blocking someone else. The controller checks the return position for lethal melee hits and discards expired attack windows. Manual orders and holds retain priority. Rest acceleration uses the last damage time, including when a hit lands late in a long frame.
+Heroes can move to another lane and intercept near a visible exit. One available grounded hero may take damage to stop a leak when a soldier cannot hold it. Heroes consider missile pressure, use short movement bursts on legal routes (+22%, or +32% when reversing, for up to 0.38 seconds) and preserve native skill windups. An identified single basic attack can trim two frames after a melee impact or three after a projectile appears. The attack cooldown stays unchanged. Manual targets and Shift routes take priority. **S** clears a hero's orders and resumes automatic play. The Russian key names Ы and И are accepted.
 
-## Hero movement
+The team planner draws on [OpenHyperAI base defense](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/main/bots/FunLib/aba_defend.lua) and [retreat scoring](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/main/bots/mode_retreat_generic.lua). All movement and scoring logic here is local to Genesis.
 
-All 15 original heroes get local movement assistance in battle. Eight ranged profiles use the hero's attack band and reposition between shots. Seven melee profiles react after a hit and time their return against the next swing. A fighter can stay to block, counter or use an area attack. The controller checks nearby enemies, terrain and recent damage. It prioritizes recovery at low health and waits for a higher health threshold before returning.
+## Veterancy
 
-A learned hammer can lead into a short approach against an isolated target with a way out. Ordinary hits, skill triggers, stuns and cooldowns still belong to the game. The controller positions heroes for those abilities and gives them time to cast. It does not force a hit or guarantee survival.
+Inspired by [Forged Alliance Forever](https://www.faforever.com/scfa-vs-faf), heroes earn credit from applied damage even if someone else finishes the target. A kill adds 12 points. Taking a hit grants 40% of the damage, capped at 32 points per hit. Ranks unlock at 180, 480, 1000, 1900 and 3300. The native damage multiplier starts at 0.80 and progresses through 0.90, 1.00, 1.08, 1.16 and 1.24. Each rank adds 2.5% max health and 6.5% recovery. The five small marks below the selected hero's health show progress. The next battle starts fresh.
 
-A manual target or Shift route has priority. **S** (Russian **Ы**) stops movement and holds that hero in manual mode until a new movement or target order. Once a regular move finishes, the destination becomes the home position. Selecting or deselecting a hero alone does not interrupt an order.
+## Local battle journal
 
-Movement references include [attack timing](https://liquipedia.net/dota2/Attack_Animation) and [ranged positioning](https://www.dotafire.com/dota-2/guide/general-positioning-guide-14891).
+Genesis-AI.log and Genesis-AI.previous.log are bounded to 768 KiB each under the active game identity. No upload or account data. See [the Russian verification checklist](CHECKLIST-RU.md) for field meanings and limitations. The journal and all changes start on the next launch.
 
 ## Recovery
 
-The green number on the selected hero's health bar is current passive HP per second. A hero's base rate scales with level. Allies including soldiers, summons and reinforcements recover during combat. After five simulation seconds without taking damage they gain five times the normal rate while wounded. A hit immediately returns them to their base rate. Movement and attacks alone never reset the timer. Full health and death discard stored fractions. Healing spells stay separate.
+The green number on the selected hero's health bar is current passive HP per second. A hero's base rate scales with level. Allies including soldiers, summons and reinforcements recover during combat. Five simulation seconds after the last hit, each wounded hero gets an individual base recovery multiplier from 1.5 to 7.5. Other allies get five times their normal base rate. A hit resets the timer. Movement and attacks alone never reset the timer. Full health and death discard stored fractions. Healing spells stay separate.
+
+Each of the 15 heroes gains a situational passive. Some react to close hits, switching ranges, hitting several targets, blocking or being fired upon. Learned skills strengthen the relevant passive. Reinforcement training increases recovery through level, health and armor. Knights' Resilience replaces the percentage burst with +2/4/6 HP per second, rising to +3/6/9 while blocking. Temporary and perk bonuses are added separately from the fivefold rest bonus.
 
 Level 3 and 4 knight barracks improve recovery for wounded soldiers who are holding a target. Elven barracks at those levels improve recovery after disengaging. Standard enemies gain 0.03 to 1.2 HP per second. Bosses gain 0.6 to 8. Neither group receives the allied rest bonus.
 
@@ -46,6 +48,7 @@ Run from this directory using 64-bit Python and a trusted local installation.
 ```powershell
 python -B -X utf8 build.py
 python -B -X utf8 tests/hotfix.py "<game directory>"
+python -B -X utf8 tests/combat.py "<game directory>"
 python -B -X utf8 tests/navigation.py "<game directory>"
 1..4 | ForEach-Object { python -B -X utf8 levels/test_balance.py "<game directory>" --difficulty $_ }
 ```
