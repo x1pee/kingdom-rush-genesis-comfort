@@ -1,4 +1,4 @@
-local R={pack={},failed={},version="0.7.1"}
+local R={pack={},failed={},version="0.8.0"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -28,6 +28,7 @@ local function start(game)
     call("levels.start",R.pack.levels.start,R,game)
     if R.frontier then call("land.start",R.pack.land.start,R,game) end
     R.pack.recovery.start(R)
+    R.pack.tactics.start(R)
     if gui._expedition then return end
     gui._expedition=true
     local update=gui.update
@@ -40,6 +41,7 @@ local function start(game)
         if s.paused or dt<=0 or s.game_over==true then return end
         if R.frontier then call("land.tick",R.pack.land.tick,R,game,dt) end
         call("recovery.tick",R.pack.recovery.tick,R,s,dt)
+        call("tactics.tick",R.pack.tactics.tick,R,game)
     end
 end
 mod.expedition=R

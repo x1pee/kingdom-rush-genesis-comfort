@@ -56,7 +56,7 @@ local mod=(function()
 checks = r"""
 end)()
 local R=mod.expedition
-assert(R.version=="0.7.1" and not R.frontier and not R.mission)
+assert(R.version=="0.8.0" and not R.frontier and not R.mission)
 local M=R.pack.recovery
 mod:init()
 mod:init()
@@ -90,18 +90,28 @@ for id,b in pairs(stats.heroes) do
   total=total+1
   for _,lvl in ipairs({1,10}) do
    local e=unit(id,b.hp_max[lvl])
+   e.hero.level=lvl
    s.entities={e}
    local r=assert(M.rate(e),id)
    low,high=math.min(low,r),math.max(high,r)
-   if id=="hero_bolin" then assert(r==.5) end
-   if id=="hero_zefira" then assert(r==.8) end
+   if lvl==1 and id=="hero_bolin" then assert(r==.5) end
+   if lvl==1 and id=="hero_zefira" then assert(r==.8) end
    assert(r>0 and (r*10)%1==0)
-   advance(5*30,30)
+   for j=1,5 do
+    e.regen.last_hit_ts=s.tick_ts+.01
+    advance(30,30)
+   end
    e.melee={target_id=12}
-   advance(5*200,200)
+   for j=1,5 do
+    e.regen.last_hit_ts=s.tick_ts+.001
+    advance(200,200)
+   end
    e.melee.target_id=nil
    e.motion={moving=true}
-   advance(10*60,60)
+   for j=1,10 do
+    e.regen.last_hit_ts=s.tick_ts+.001
+    advance(60,60)
+   end
    assert(e.health.hp==10+20*r and M.rate(e)==r and e.regen.health==0,id)
    local old=e.health.hp
    s.paused=true advance(90,30) s.paused=false
@@ -109,10 +119,28 @@ for id,b in pairs(stats.heroes) do
   end
  end
 end
-assert(total==15 and low==.5 and high==3.5)
+assert(total==15 and low==.5 and high==5.1)
+s=battle()
 local b=unit("hero_bolin",190)
+local boss=unit("test_boss",10000)
+boss.enemy={boss=true}
+local summon={summon=true,health={hp=10,hp_max=100}}
+local soldier={health={hp=20,hp_max=200},soldier={tower_id=5,target_id=2}}
+local barracks={tower={type="knights",level=4}}
+s.entities={b,boss,summon,soldier,barracks}
+advance(10*30,30)
+assert(b.health.hp==25 and M.rate(b)==2.5,"5x rest")
+assert(boss.health.hp==65 and M.rate(boss)==5.5 and summon.health.hp==34)
+assert(soldier.health.hp==98 and M.rate(soldier)==13)
+b.health.hp=24
+advance(1,30)
+assert(M.rate(b)==.5 and b.health.hp==24)
+advance(5*30,30) assert(M.rate(b)==2.5)
+b.regen.last_hit_ts=s.tick_ts
+advance(1,30) assert(M.rate(b)==.5)
+s=battle()
 local ally={soldier={},health={hp=20,hp_max=100}}
-local foe=unit("hero_gerald",100)
+local foe=unit("hero_gerald",1000)
 foe.enemy={}
 local hostile=unit("hero_gerald",100)
 hostile.vis={flags=2}
@@ -124,8 +152,8 @@ dead.health.dead=true
 s.entities={b,ally,foe,hostile,heal,gone,dead}
 b.health.hp=190
 advance(180,30)
-assert(M.rate(b)==.5 and b.health.hp==190 and ally.health.hp==25)
-assert(foe.health.hp==10 and foe.regen.health==0 and hostile.health.hp==10)
+assert(M.rate(b)==.5 and b.health.hp==190 and ally.health.hp==28)
+assert(foe.health.hp==16 and foe.regen.health==0 and hostile.health.hp==10)
 assert(heal.regen.health==10 and dead.health.hp==10 and gone.health.hp==10)
 b.health.hp=185
 advance(59,30) assert(b.health.hp==185)
@@ -176,4 +204,5 @@ exact,fail=false,true video()
 assert(width==3440 and x==0 and flags.borderless and flags.vsync)
 return "OK - 15 heroes x 2 levels, combat/idle/movement, pause, fractional HP, cap, death, restart, allies, HUD and borderless startup"
 """
+checks = checks.replace('local total=0', "do\n" + (root / "tests/tactics.lua").read_text("utf8") + "\nend\ns=battle()\nlocal total=0")
 print(run(game, setup + build + checks, [("balance", "kr6/data/balance/balance.lua")]))

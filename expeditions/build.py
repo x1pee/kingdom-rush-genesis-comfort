@@ -8,7 +8,7 @@ def change(s,a,b):
 base=read('../GenesisComfort.lua' if (root.parent/'GenesisComfort.lua').is_file() else '../outputs/GenesisComfort.lua')
 assert 'Genesis Comfort 1.1.3' in base
 modules=[]
-for name,source in (('levels','levels/module'),('roads','levels/roads'),('land','land'),('recovery','recovery')):
+for name,source in (('levels','levels/module'),('roads','levels/roads'),('land','land'),('recovery','recovery'),('tactics','tactics')):
     path=root/(source+'.lua')
     if not path.exists():
         raise RuntimeError('Missing module '+name)
@@ -19,6 +19,12 @@ s=change(s,'    bind_targeting(game)\n','    bind_targeting(game)\n    setup(gam
 s=change(s,'        bind_hero_panel(game)\n','        bind_hero_panel(game)\n        start(game)\n')
 s=change(s,'    local function draw_panel(self, entity)\n',
          '    local function draw_panel(self, entity)\n        mod.expedition.pack.recovery.draw(g, font, entity, russian)\n')
+s=change(s,'        call_with_field(gui, "c_deselect", keep_selection, gui.c_set_rally, ctx)\n',
+         '        call_with_field(gui, "c_deselect", keep_selection, gui.c_set_rally, ctx)\n        mod.expedition.pack.tactics.manual(unit, false)\n')
+s=change(s,'local function stop_unit(game, unit)\n',
+         'local function stop_unit(game, unit)\n    mod.expedition.pack.tactics.manual(unit, true)\n')
+s=change(s,'    game.comfort_orders[unit] = order\n',
+         '    mod.expedition.pack.tactics.manual(unit, false)\n    game.comfort_orders[unit] = order\n')
 build=root/('candidate' if '--candidate' in sys.argv else 'build')
 build.mkdir(exist_ok=True)
 (build/'GenesisComfort.lua').write_text(s,encoding='utf8',newline='\n')

@@ -9,7 +9,7 @@ $exe=Join-Path $GameDirectory 'Kingdom Rush Genesis.exe'
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Game executable not found" }
 $src=Join-Path $env:APPDATA 'kingdom_rush_genesis'
 $script=Join-Path $root 'build\GenesisComfort.lua'
-if (!(Get-Content -Encoding utf8 -LiteralPath $script -Raw).Contains('version="0.7.1"')) {throw "Run build.py first"}
+if (!(Get-Content -Encoding utf8 -LiteralPath $script -Raw).Contains('version="0.8.0"')) {throw "Run build.py first"}
 $hash=(Get-FileHash -LiteralPath $script).Hash
 $release=[IO.Path]::GetFullPath((Join-Path $root '..\outputs\Expeditions'))
 $links=Join-Path $release 'Дополнительные миссии'
@@ -46,7 +46,7 @@ function New-ExpeditionEntry([string]$label,[string]$identity,[int]$level,[strin
     $link.WorkingDirectory=$GameDirectory
     $link.Arguments=$arguments
     $link.IconLocation="$exe,0"
-    $link.Description="Genesis Expeditions 0.7.1 | $label"
+    $link.Description="Genesis Expeditions 0.8.0 | $label"
     if($level -gt 0){$link.Description+=" | "+$tiers[$tier-1]}
     $link.Save()
     $readback=$wsh.CreateShortcut($location)
@@ -104,7 +104,7 @@ foreach ($mode in @('Frontier','Campaign','Siege','FrontierPass')) {
     }
 }
 $guide=Join-Path $release 'Начать здесь.txt'
-if(!(Test-Path -LiteralPath $guide) -or (Get-FileHash -LiteralPath $guide).Hash -in @('6286C9C42794A7563DFC04F7FD19C0CC813324A6A51143B599E7AB070BDB85FA','94AD5865082109DFA031F626867B60C67E3CA3D0F5EEF85C1F3EE76C01F86A56','B4606F0E3A0C265BDA4F7E306A03FBA2340FF3796A5E64D1E932637FCE1D312B','FAAC3B4792EB84CC71F0745D28FF8411BC6F2B5A2BDC5AB0AF9F6040D9291BFB')){
+if(!(Test-Path -LiteralPath $guide) -or (Get-FileHash -LiteralPath $guide).Hash -in @('7DABA8598F3E4D4A858942D4F7D7C5406BB9634684E8F640C31E783EB795969F','6286C9C42794A7563DFC04F7FD19C0CC813324A6A51143B599E7AB070BDB85FA','94AD5865082109DFA031F626867B60C67E3CA3D0F5EEF85C1F3EE76C01F86A56','B4606F0E3A0C265BDA4F7E306A03FBA2340FF3796A5E64D1E932637FCE1D312B','FAAC3B4792EB84CC71F0745D28FF8411BC6F2B5A2BDC5AB0AF9F6040D9291BFB')){
     [IO.File]::WriteAllText($guide,[IO.File]::ReadAllText((Join-Path $root 'START-RU.txt')),[Text.UTF8Encoding]::new($true))
 }
 $display=$tiers[$Difficulty-1]

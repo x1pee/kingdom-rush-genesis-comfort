@@ -2,11 +2,11 @@
 
 A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Targets v3.00.018 on ultrawide displays. It uses the game's own Lua extension point, UI textures and localized balance data.
 
-## Campaign balance hotfix
+## Hero movement and recovery
 
-[Download Expeditions 0.7.1 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.7.1.zip) · [Install and play](expeditions/README.md)
+[Download Expeditions 0.8.0 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.8.0.zip) · [Install and play](expeditions/README.md)
 
-Use `expeditions/build/GenesisComfort.lua` for adjusted waves and permanent hero recovery on the native health bar. The campaign keeps the original roster, towers, spells and upgrades. Standalone maps have their own launch shortcuts. [Offline checks](expeditions/tests/hotfix.py) cover all 15 hero templates, healing and display logic. The root script provides just the standalone Comfort controls and video changes.
+Use `expeditions/build/GenesisComfort.lua` for automatic kiting, emergency retreats, recovery on the native health bar and adjusted waves. The campaign keeps the original roster, towers, spells and upgrades. Standalone maps have their own launch shortcuts. [Offline checks](expeditions/tests/hotfix.py) cover all 15 hero templates, movement under pressure, healing and display logic. The root script provides just the standalone Comfort controls and video changes.
 
 ## Installation
 
