@@ -62,7 +62,7 @@ local mod=(function()
 checks = r"""
 end)()
 local R=mod.expedition
-assert(R.version=="0.9.1" and not R.frontier and not R.mission)
+assert(R.version=="0.9.2" and not R.frontier and not R.mission)
 local M=R.pack.recovery
 mod:init()
 mod:init()
@@ -125,7 +125,7 @@ for id,b in pairs(stats.heroes) do
   end
  end
 end
-assert(total==15 and low==.4 and high==5.1)
+assert(total==15 and low==.2 and high==5.1)
 s=battle()
 local b=unit("hero_bolin",190)
 local boss=unit("test_boss",10000)
@@ -208,13 +208,13 @@ gui.gui_hud_hidden=false
 -- rate in both locales. A hit at the frame boundary must clear the rest bonus.
 for _,fps in ipairs({30,60,144,200}) do
  s=battle()
- local h=unit("hero_malik",470)
+ local h=unit("hero_rhodes",425)
  h.hero.level=10
  s.entities={h}
  advance(5*fps-1,fps)
  assert(M.rate(h)==5.1 and h.health.hp==35)
  advance(1,fps)
- assert(M.rate(h)==32.6)
+ assert(M.rate(h)==38.3)
  local text
  local metrics={getWidth=function(_,str)return #str*28 end,getHeight=function()return 40 end}
  local paint={setColor=function()end,setFont=function()end,
@@ -222,16 +222,16 @@ for _,fps in ipairs({30,60,144,200}) do
    assert(x>=127 and x+metrics:getWidth(str)*k<=162 and y>=35.5 and y+k*40<=54.7)
    text=str
   end}
- M.draw(paint,metrics,h,true) assert(text=="+32,6")
- M.draw(paint,metrics,h,false) assert(text=="+32.6")
+ M.draw(paint,metrics,h,true) assert(text=="+38,3")
+ M.draw(paint,metrics,h,false) assert(text=="+38.3")
  advance(5*fps,fps)
- assert(h.health.hp==198)
+ assert(h.health.hp==227)
  h.health.hp=h.health.hp-10
  h.regen.last_hit_ts=s.tick_ts+1/fps
  advance(1,fps)
  M.draw(paint,metrics,h,true) assert(text=="+5,1")
  advance(5*fps-1,fps) assert(M.rate(h)==5.1)
- advance(1,fps) assert(M.rate(h)==32.6)
+ advance(1,fps) assert(M.rate(h)==38.3)
 end
 s=battle()
 exact=true video()

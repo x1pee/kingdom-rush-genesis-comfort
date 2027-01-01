@@ -22,16 +22,18 @@ for module in ("service","recovery","tactics"):
 
 checks=r"""
 local M,V,A=R.pack.recovery,R.pack.service,R.pack.tactics
-local report={"Категория;Профиль;Сложность или уровень;ОЗ;Базовые ОЗ/с;После 5 с;Лимит лечения за жизнь;Макс. секунд среди 4 сценариев;ОЗ героя в ранге 5"}
+local report={"Категория;Профиль;Сложность или уровень;ОЗ;Базовые ОЗ/с;После 5 с;Лимит лечения за жизнь;Макс. секунд среди 4 сценариев;Ранг;Базовый % ОЗ/с;После отдыха % ОЗ/с;Множитель урона;Возрождение, с"}
 local seq={}
-local function add(kind,key,level,hp,rate,rest,budget,time)
+local function add(kind,key,level,hp,rate,rest,budget,time,rank,damage,revive)
     local id=seq[key]
     if not id then
         seq[kind]=(seq[kind] or 0)+1
         id=string.format("%03d",seq[kind])
         seq[key]=id
     end
-    report[#report+1]=table.concat({kind,id,level,hp,rate,rest,budget or "-",time or "-",kind=="Герой" and math.floor(hp*1.125+.5) or "-"},";"):gsub("%.",",")
+    report[#report+1]=table.concat({kind,id,level,hp,rate,rest,budget or "-",time or "-",rank or "-",
+        string.format("%.4f",100*rate/hp),type(rest)=="number" and string.format("%.4f",100*rest/hp) or "-",
+        damage or "-",revive or "-"},";"):gsub("%.",",")
 end
 local function sorted(t)
     local keys={} for k in pairs(t) do keys[#keys+1]=k end
@@ -53,6 +55,7 @@ local function friendly(path,name,level,hp,role)
     local e={id=1,template_name=name,health={hp=1,hp_max=hp},soldier={},unit={}}
     if role=="hero" then
         e.hero={level=level,skills={}} e.unit.damage_factor=1
+        if stats.heroes[name] then e.health.dead_lifetime=stats.heroes[name].dead_lifetime end
     elseif path:match("^powers%.") then
         e.reinforcement={} e.level=level
     end
@@ -67,22 +70,34 @@ local function friendly(path,name,level,hp,role)
     advance(st,5)
     local rest=M.rate(e)
     assert(r>0 and rest>=r and e.health.hp<=hp,path)
-    add(role=="hero" and "Герой" or "Союзник",path,level,hp,r,rest)
     if role=="hero" then
         assert(A.profile(e),path)
         local v=R.roster[e]
-        local prevHP=hp
-        local prevDMG=.79
+        local wall=name=="hero_malik"
+        local prevHP,prevDMG=0,0
+        local factors={.8,.90,1,1.08,1.16,1.24}
         for rank=0,5 do
-            v.rank=rank V.tick(R,st) advance(st,.1)
-            assert(e.health.hp_max>=prevHP and e.unit.damage_factor>prevDMG,path)
-            assert(e.health.hp_max<=math.ceil(hp*1.125) and M.rate(e)>=r,path)
-            prevHP,prevDMG=e.health.hp_max,e.unit.damage_factor
+            v.rank=rank V.tick(R,st)
+            local target=math.floor(hp*(wall and (1.45+.10*rank) or 1+.025*rank)+.50000001)
+            local actual=e.health.hp_max
+            local damage=e.unit.damage_factor
+            assert(actual==target and actual>=prevHP and damage>prevDMG,path)
+            assert(math.abs(damage-factors[rank+1]*(wall and .75 or 1))<.00001,path)
+            if wall then assert(e.health.dead_lifetime==14-rank,path) end
+            e.health.hp=1
+            M.start(R)
+            advance(st,.01)
+            local normal=M.rate(e)
+            advance(st,5)
+            local rested=M.rate(e)
+            assert(normal>=r and rested>=normal and e.health.hp<=actual,path)
+            add("Герой",path,level,actual,normal,rested,nil,nil,rank,damage,e.health.dead_lifetime)
+            prevHP,prevDMG=actual,damage
             ranks=ranks+1
         end
-        assert(prevHP==math.floor(hp*1.125+.5) and math.abs(prevDMG-1.24)<.00001,"rank stats "..path)
         variants=variants+1
     else
+        add("Союзник",path,level,hp,r,rest)
         units=units+1
     end
 end

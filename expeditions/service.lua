@@ -15,6 +15,7 @@ local function roster(R,e)
     local prior=R.fallen[e.template_name]
     if prior and prior.dead and not e.health.dead then
         v.rank,v.xp,v.done,v.taken,v.kills=prior.rank,prior.xp,prior.done,prior.taken,prior.kills
+        v.healed,v.peak,v.deaths=prior.healed,prior.peak,prior.deaths
         R.fallen[e.template_name]=nil
     end
     R.roster[e]=v
@@ -23,23 +24,33 @@ end
 local function attributes(R,e,v)
     if not e.unit or not e.health or e.health.dead or e.health.hp<=0 then return end
     local h=e.health
-    local factor=factors[v.rank+1]
+    local wall=e.template_name=="hero_malik"
+    local factor=factors[v.rank+1]*(wall and .75 or 1)
+    if wall then
+        local seconds=14-v.rank
+        h.dead_lifetime=min(tonumber(h.dead_lifetime) or seconds,seconds)
+    end
     if factor~=v.applied and type(e.unit.damage_factor)=="number" then
         e.unit.damage_factor=e.unit.damage_factor/v.applied*factor
         v.applied=factor
     end
     -- Rank health is a flat reserve. Keep permanent level-ups and temporary buffs.
     if v.level~=e.hero.level or v.rank~=v.last then
-        if not v.level or v.level~=e.hero.level then
-            local stats=package.loaded["data.balance.balance"]
-            local spec=type(stats)=="table" and stats.heroes and stats.heroes[e.template_name]
-            local hp=spec and spec.hp_max[e.hero.level or 1]
-            if hp and h.hp_max==hp then v.bonus=0 end
-        end
-        local bonus=math.floor((h.hp_max-v.bonus)*.025*v.rank+.5)
+        local stats=package.loaded["data.balance.balance"]
+        local spec=type(stats)=="table" and stats.heroes and stats.heroes[e.template_name]
+        local hp=spec and spec.hp_max[e.hero.level or 1]
+        if hp and h.hp_max==hp then v.bonus=0 end
+        local natural=hp or max(1,h.hp_max-v.bonus)
+        local bonus=floor(natural*(wall and (.45+.10*v.rank) or .025*v.rank)+.50000001)
         local gain=bonus-v.bonus
-        h.hp_max=max(1,h.hp_max+gain)
-        h.hp=min(h.hp_max,h.hp+max(0,gain))
+        local previous=h.hp_max
+        h.hp_max=max(1,previous+gain)
+        if wall and v.bonus==0 and previous>0 then
+            -- Preserve the health fraction of an already wounded spawn.
+            h.hp=max(1,min(h.hp_max,floor(h.hp*h.hp_max/previous+.5)))
+        else
+            h.hp=min(h.hp_max,h.hp+max(0,gain))
+        end
         v.bonus,v.level,v.last=bonus,e.hero.level,v.rank
     end
 end
@@ -144,6 +155,8 @@ function M.tick(R,st)
         if hero(R,e) and e.health and e.id then
             local v=roster(R,e)
             if v.dead and not e.health.dead then
+                v.close,v.far,v.group,v.kill,v.hit,v.volley=nil,nil,nil,nil,nil,nil
+                v.lastTarget,v.attack,v.distance,v.attacker=nil,nil,nil,nil
                 if R.fallen[e.template_name]==v then R.fallen[e.template_name]=nil end
                 if e.unit and e.unit.damage_factor==1 then v.applied=1 end
                 v.last=nil
@@ -153,11 +166,14 @@ function M.tick(R,st)
             end
             if e.health.dead and not v.dead then R.fallen[e.template_name]=v end
             if not R.failed.damage then attributes(R,e,v) end
-            if e.health.dead and not v.dead then R.pack.trace.event(R,e,"death",v.attacker) end
+            if e.health.dead and not v.dead then
+                v.deaths=(v.deaths or 0)+1
+                R.pack.trace.event(R,e,"death",v.attacker,"revive="..tostring(e.health.dead_lifetime))
+            end
             v.dead=e.health.dead
             if st.tick_ts>=v.report then
-                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d",
-                    v.rank,v.xp,v.kills,v.done,v.taken))
+                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d maxhp=%d healed=%d peak=%.1f deaths=%d",
+                    v.rank,v.xp,v.kills,v.done,v.taken,e.health.hp_max,v.healed or 0,v.peak or 0,v.deaths or 0))
                 v.report=st.tick_ts+15
             end
         end

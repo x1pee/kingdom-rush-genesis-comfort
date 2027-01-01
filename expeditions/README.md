@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.9.1
+# Genesis Expeditions 0.9.2
 
 Balance update for Kingdom Rush Genesis 3.00.018 on Windows. The campaign uses the original roster, towers, spells, upgrades and menus. The wave adjustments, Comfort controls and lower hero panel remain. No extra menus or hotbar are required.
 
 ## Install on Windows
 
-Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.1.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
+Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.2.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
 
 * **Normal game shortcut** — follow the [profile instructions](../README.md#installation) with `expeditions/build/GenesisComfort.lua`. This replaces the previous custom script in the active game profile. Keep your save slots and settings.
 * **Expeditions shortcuts** — open PowerShell in the extracted `expeditions` folder and run the command below with your game directory. This installer updates separate profiles only. Existing profiles keep their saves. New profiles start with copies of available slots. If you play both ways, update both installations.
@@ -23,7 +23,7 @@ The team planner draws on [OpenHyperAI base defense](https://github.com/forest0x
 
 ## Veterancy
 
-Inspired by [Forged Alliance Forever](https://www.faforever.com/scfa-vs-faf), heroes earn credit from applied damage even if someone else finishes the target. A kill adds 12 points. Taking a hit grants 40% of the damage, capped at 32 points per hit. Ranks unlock at 180, 480, 1000, 1900 and 3300. The native damage multiplier starts at 0.80 and progresses through 0.90, 1.00, 1.08, 1.16 and 1.24. Each rank adds 2.5% max health and 6.5% recovery. The five small marks below the selected hero's health show progress. The next battle starts fresh.
+Inspired by [Forged Alliance Forever](https://www.faforever.com/scfa-vs-faf), heroes earn credit from applied damage even if someone else finishes the target. A kill adds 12 points. Taking a hit grants 40% of the damage, capped at 32 points per hit. Ranks unlock at 180, 480, 1000, 1900 and 3300. The native damage multiplier starts at 0.80 and progresses through 0.90, 1.00, 1.08, 1.16 and 1.24. A typical rank adds 2.5% of original maximum health and 3% of base recovery. Malik trades a quarter of his damage multiplier for a larger health pool (145% to 195% of normal) and a 14 to 9 second respawn timer. The five small marks below the selected hero's health show progress. The next battle starts fresh.
 
 ## Local battle journal
 
@@ -31,9 +31,9 @@ Genesis-AI.log and Genesis-AI.previous.log are bounded to 768 KiB each under the
 
 ## Recovery
 
-The green number on the selected hero's health bar is current passive HP per second. A hero's base rate scales with level. Allies including soldiers, summons and reinforcements recover during combat. Five simulation seconds after the last hit, each wounded hero gets an individual base recovery multiplier from 1.5 to 7.5. Other allies get five times their normal base rate. A hit resets the timer. Movement and attacks alone never reset the timer. Full health and death discard stored fractions. Healing spells stay separate.
+The green number on the selected hero's health bar is current passive HP per second. All 15 roster heroes scale recovery with current maximum health and an individual level curve. Connor recovers most during low-health exchanges, Rhodes after disengaging, while Malik and Bolin heal slowly. [Balance references and calculations in Russian](REFERENCES-RU.md). Allies including soldiers, summons and reinforcements recover during combat. Five simulation seconds after the last hit, each wounded hero gets an individual base recovery multiplier from 1.5 to 7.5. Other allies get five times their normal base rate. A hit resets the timer. Movement and attacks alone never reset the timer. Full health and death discard stored fractions. Healing spells stay separate.
 
-Each of the 15 heroes gains a situational passive. Some react to close hits, switching ranges, hitting several targets, blocking or being fired upon. Learned skills strengthen the relevant passive. Reinforcement training increases recovery through level, health and armor. Knights' Resilience replaces the percentage burst with +2/4/6 HP per second, rising to +3/6/9 while blocking. Temporary and perk bonuses are added separately from the fivefold rest bonus.
+Each of the 15 heroes gains a situational passive. Some react to close hits, switching ranges, hitting several targets, blocking or being fired upon. Learned skills strengthen the relevant passive. Reinforcement training increases recovery through level, health and armor. Knights' Resilience replaces the percentage burst with +2/4/6 HP per second, rising to +3/6/9 while blocking. Temporary and perk bonuses are added separately from the rest bonus.
 
 Level 3 and 4 knight barracks improve recovery for wounded soldiers who are holding a target. Elven barracks at those levels improve recovery after disengaging. Standard enemies gain 0.03 to 1.2 HP per second. Bosses gain 0.6 to 8. Neither group receives the allied rest bonus.
 

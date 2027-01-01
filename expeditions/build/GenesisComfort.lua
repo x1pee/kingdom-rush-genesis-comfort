@@ -1514,7 +1514,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.9.1"}
+local R={pack={},failed={},version="0.9.2"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -2923,6 +2923,7 @@ local function roster(R,e)
     local prior=R.fallen[e.template_name]
     if prior and prior.dead and not e.health.dead then
         v.rank,v.xp,v.done,v.taken,v.kills=prior.rank,prior.xp,prior.done,prior.taken,prior.kills
+        v.healed,v.peak,v.deaths=prior.healed,prior.peak,prior.deaths
         R.fallen[e.template_name]=nil
     end
     R.roster[e]=v
@@ -2931,23 +2932,33 @@ end
 local function attributes(R,e,v)
     if not e.unit or not e.health or e.health.dead or e.health.hp<=0 then return end
     local h=e.health
-    local factor=factors[v.rank+1]
+    local wall=e.template_name=="hero_malik"
+    local factor=factors[v.rank+1]*(wall and .75 or 1)
+    if wall then
+        local seconds=14-v.rank
+        h.dead_lifetime=min(tonumber(h.dead_lifetime) or seconds,seconds)
+    end
     if factor~=v.applied and type(e.unit.damage_factor)=="number" then
         e.unit.damage_factor=e.unit.damage_factor/v.applied*factor
         v.applied=factor
     end
     -- Rank health is a flat reserve. Keep permanent level-ups and temporary buffs.
     if v.level~=e.hero.level or v.rank~=v.last then
-        if not v.level or v.level~=e.hero.level then
-            local stats=package.loaded["data.balance.balance"]
-            local spec=type(stats)=="table" and stats.heroes and stats.heroes[e.template_name]
-            local hp=spec and spec.hp_max[e.hero.level or 1]
-            if hp and h.hp_max==hp then v.bonus=0 end
-        end
-        local bonus=math.floor((h.hp_max-v.bonus)*.025*v.rank+.5)
+        local stats=package.loaded["data.balance.balance"]
+        local spec=type(stats)=="table" and stats.heroes and stats.heroes[e.template_name]
+        local hp=spec and spec.hp_max[e.hero.level or 1]
+        if hp and h.hp_max==hp then v.bonus=0 end
+        local natural=hp or max(1,h.hp_max-v.bonus)
+        local bonus=floor(natural*(wall and (.45+.10*v.rank) or .025*v.rank)+.50000001)
         local gain=bonus-v.bonus
-        h.hp_max=max(1,h.hp_max+gain)
-        h.hp=min(h.hp_max,h.hp+max(0,gain))
+        local previous=h.hp_max
+        h.hp_max=max(1,previous+gain)
+        if wall and v.bonus==0 and previous>0 then
+            -- Preserve the health fraction of an already wounded spawn.
+            h.hp=max(1,min(h.hp_max,floor(h.hp*h.hp_max/previous+.5)))
+        else
+            h.hp=min(h.hp_max,h.hp+max(0,gain))
+        end
         v.bonus,v.level,v.last=bonus,e.hero.level,v.rank
     end
 end
@@ -3052,6 +3063,8 @@ function M.tick(R,st)
         if hero(R,e) and e.health and e.id then
             local v=roster(R,e)
             if v.dead and not e.health.dead then
+                v.close,v.far,v.group,v.kill,v.hit,v.volley=nil,nil,nil,nil,nil,nil
+                v.lastTarget,v.attack,v.distance,v.attacker=nil,nil,nil,nil
                 if R.fallen[e.template_name]==v then R.fallen[e.template_name]=nil end
                 if e.unit and e.unit.damage_factor==1 then v.applied=1 end
                 v.last=nil
@@ -3061,11 +3074,14 @@ function M.tick(R,st)
             end
             if e.health.dead and not v.dead then R.fallen[e.template_name]=v end
             if not R.failed.damage then attributes(R,e,v) end
-            if e.health.dead and not v.dead then R.pack.trace.event(R,e,"death",v.attacker) end
+            if e.health.dead and not v.dead then
+                v.deaths=(v.deaths or 0)+1
+                R.pack.trace.event(R,e,"death",v.attacker,"revive="..tostring(e.health.dead_lifetime))
+            end
             v.dead=e.health.dead
             if st.tick_ts>=v.report then
-                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d",
-                    v.rank,v.xp,v.kills,v.done,v.taken))
+                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d maxhp=%d healed=%d peak=%.1f deaths=%d",
+                    v.rank,v.xp,v.kills,v.done,v.taken,e.health.hp_max,v.healed or 0,v.peak or 0,v.deaths or 0))
                 v.report=st.tick_ts+15
             end
         end
@@ -3256,29 +3272,26 @@ R.pack.recovery=(function()
 local M={rest_delay=5, rest_factor=5}
 local band=require("bit").band
 local floor,min,max=math.floor,math.min,math.max
+-- % of actual maximum per second at levels 1 and 10, then the rest multiplier.
 local rates={
-    hero_bolin=.4, hero_illiana=.6, hero_zefira=.8, hero_myriath=.9,
-    hero_ashbite=.7, hero_faustus=.8, hero_drakkan=.9, hero_osnir=1.1,
-    hero_princess=1.3, hero_oni=1.7, hero_connor=1.9, hero_ignus=2.2,
-    hero_gerald=3.0, hero_rhodes=3.2, hero_malik=3.5,
+    hero_bolin={0.23,0.21,1.5},
+    hero_illiana={0.33,0.29,2.5},
+    hero_zefira={0.53,0.5,3.5},
+    hero_myriath={0.49,0.54,3.8},
+    hero_ashbite={0.31,0.27,3.2},
+    hero_faustus={0.34,0.3,3},
+    hero_drakkan={0.39,0.38,3.6},
+    hero_osnir={0.42,0.37,4},
+    hero_princess={0.61,0.64,4.4},
+    hero_oni={0.46,0.4,4.8},
+    hero_connor={0.48,0.5,3.2},
+    hero_ignus={0.83,0.87,5.6},
+    hero_gerald={0.94,0.97,7},
+    hero_rhodes={1.15,1.2,7.5},
+    hero_malik={0.11,0.1,2.2},
 }
-local rest={
-    hero_bolin=1.5,
-    hero_illiana=2.5,
-    hero_zefira=3.5,
-    hero_myriath=3.8,
-    hero_ashbite=3.2,
-    hero_faustus=3,
-    hero_drakkan=3.6,
-    hero_osnir=4,
-    hero_princess=4.4,
-    hero_oni=4.8,
-    hero_connor=5.2,
-    hero_ignus=5.6,
-    hero_gerald=7,
-    hero_rhodes=7.5,
-    hero_malik=6.4,
-}
+local rest={}
+for id,v in pairs(rates) do rest[id]=v[3] end
 local guests={
     hero_stage_05_alleria={base=.6,rest=2.6},
     hero_stage_22_alleria={base=.8,rest=2.9},
@@ -3286,7 +3299,7 @@ local guests={
     hero_stage_18_denas={base=3.8,rest=6.9},
     hero_stage_15_lord_blackburn={base=3.1,rest=6.1},
 }
-for id,v in pairs(guests) do rates[id],rest[id]=v.base,v.rest end
+for id,v in pairs(guests) do rest[id]=v.rest end
 local states
 local function flagged(e,flag)
     local f=e.vis and e.vis.flags
@@ -3304,7 +3317,7 @@ function M.boss(e)
     return e.boss or type(e.enemy)=="table" and e.enemy.boss or
         (e.template_name or ""):find("boss",1,true)~=nil
 end
-local function rounded(x) return floor(x*10+.5)/10 end
+local function rounded(x) return floor(x*10+.50000001)/10 end
 local current
 -- One response per original kit. A bonus requires an actual event, never a timer guess.
 local function skill(o,id)
@@ -3326,7 +3339,7 @@ local function personal(e,v,now)
     local hp=h.hp/h.hp_max
     local skills=e.hero.skills
     local a,b=skill(skills,"skill_a"),skill(skills,"skill_b")
-    local factor=1+v.rank*.065
+    local factor=1+v.rank*.03
     local extra=0
     if guests[name] then
         if name=="hero_stage_18_denas" then
@@ -3335,10 +3348,12 @@ local function personal(e,v,now)
             if close and (group or hp<.6) then extra=1.35 end
         elseif far and not hurt then extra=group and 1 or .5 end
     elseif name=="hero_zefira" then
-        if close then extra=.9+.26*a end
+        if close then extra=h.hp_max*(.006+.0018*a) end
         if hurt and skill(skills,"skill_b")>0 then extra=extra+.2*b end
     elseif name=="hero_bolin" then
-        if group and far then extra=.85+.25*a elseif far and v.distance>=140 then extra=.35+.14*b end
+        if far and v.distance>=140 then
+            if group then extra=.65+.22*a elseif not hurt then extra=.35+.14*b end
+        end
     elseif name=="hero_illiana" then
         if far and not hurt then extra=(group and .85 or .45)+.18*a end
     elseif name=="hero_osnir" then
@@ -3354,19 +3369,23 @@ local function personal(e,v,now)
     elseif name=="hero_gerald" then
         if block then extra=.5+.3*a+(hurt and .3*b or 0) end
     elseif name=="hero_rhodes" then
-        if block and hp<.7 then extra=1.25+.4*b end
+        if block and hp<.7 then extra=h.hp_max*(.009+.003*b) end
     elseif name=="hero_malik" then
-        if group and close then extra=1.15+.35*b end
+        if group and close then extra=h.hp_max*(.001+.00025*b) end
     elseif name=="hero_oni" then
-        if close and hp<.55 then extra=1.25+.3*b end
+        if close and hp<.55 then extra=.55+.19*b end
     elseif name=="hero_connor" then
-        if close and hurt then extra=.9+.35*a end
+        -- A two-way exchange, not a permanent low-HP or damage-taken buff.
+        if close and hurt then
+            local pressure=min(1,max(0,(.8-hp)/.6))
+            extra=h.hp_max*(.004+(.04+.007*a)*pressure*pressure)
+        end
     elseif name=="hero_princess" then
         if hurt and close then extra=.85+.28*a elseif active(v.volley,now,2) then extra=.55+.2*b end
     elseif name=="hero_ignus" then
         if group or active(v.kill,now,1.5) then extra=1+.28*b end
     end
-    -- Do not multiply temporary combat sustain by the separate fivefold rest bonus.
+    -- Do not multiply temporary combat sustain by the separate rest bonus.
     return factor,extra
 end
 -- The UI's A slot corresponds to the soldier's B power in Genesis 3.00.018.
@@ -3397,8 +3416,15 @@ local function base(e,units)
     end
     if e.hero then
         local level=type(e.hero)=="table" and tonumber(e.hero.level) or 1
-        local r=rates[e.template_name] or (e.ranged and .6 or 1.5)
-        return rounded(r*(1+min(9,max(0,level-1))*.05))
+        local profile=rates[e.template_name]
+        local levelIndex=min(9,max(0,level-1))
+        if profile then
+            local pct=profile[1]+(profile[2]-profile[1])*levelIndex/9
+            return max(.1,rounded(h.hp_max*pct/100))
+        end
+        local guest=guests[e.template_name]
+        local r=guest and guest.base or (e.ranged and .6 or 1.5)
+        return rounded(r*(1+levelIndex*.05))
     end
     if e.soldier or e.reinforcement or e.summon or (e.unit and flagged(e,F_FRIEND)) then
         local soldier=type(e.soldier)=="table" and e.soldier
@@ -3586,6 +3612,10 @@ function M.tick(R,store,dt)
                     s.spent=(s.spent or 0)+gain
                     if s.allowance<1 then s.rate=0 end
                 end
+                if detail then
+                    detail.healed=(detail.healed or 0)+min(gain,h.hp_max-h.hp)
+                    detail.peak=max(detail.peak or 0,s.rate)
+                end
                 if gain>0 then h.hp=min(h.hp_max,h.hp+gain) end
                 s.bank=max(0,amount-floor(amount+1e-8))
                 if h.hp>=h.hp_max then s.bank,s.quiet=0,0
@@ -3665,8 +3695,8 @@ local profiles={
     hero_drakkan ={style="blink",  low=.37, resume=.69, min=50, reach=220, step=29, band=.64},
     hero_gerald  ={style="shield", low=.26, resume=.56, step=19},
     hero_rhodes  ={style="guard",  low=.24, resume=.55, step=16},
-    hero_connor  ={style="risk",   low=.23, resume=.53, step=26},
-    hero_malik   ={style="cleave", low=.33, resume=.65, step=28},
+    hero_connor  ={style="risk",   low=.18, resume=.46, step=26},
+    hero_malik   ={style="cleave", low=.16, resume=.27, step=28},
     hero_oni     ={style="duel",   low=.30, resume=.58, step=24},
     hero_ignus   ={style="burn",   low=.35, resume=.64, step=30},
     hero_princess={style="parry",  low=.37, resume=.67, step=25},
@@ -4228,7 +4258,7 @@ local function plan(e,p,game,R,enemies,now)
         s.automatic,s.victim,s.lock,s.intercept,s.next_hit=nil,nil,nil,nil,nil
         s.stamps,s.reserved,s.regroup={},{},nil
         s.wait=now
-        s.manual,s.dive,s.return_at,s.strike,s.healing=nil,nil,nil,nil,nil
+        s.manual,s.dive,s.return_at,s.strike,s.healing,s.breakAt=nil,nil,nil,nil,nil,nil
     end
     if (game.comfort_orders and game.comfort_orders[e]) or
         (game.comfort_routes and game.comfort_routes[e]) then
@@ -4280,6 +4310,12 @@ local function plan(e,p,game,R,enemies,now)
     local abort=s.dive and (not f or f~=s.victim or pack>1 or stunned(f)
         or now>=s.dive or hp<.56 or lethal or lethal_at(e,s.last,enemies))
     local critical=lethal or hp<=p.low or (burst>.11 and hp<min(.65,p.low+burst)) or (near>=3 and hp<p.low+.14)
+    -- A wall cannot wait for an entire wave to heal. Rejoin after one
+    -- short disengagement when neither end of the route is a lethal zone.
+    local rallyWall=e.template_name=="hero_malik" and (f or j) and not lethal
+        and not lethal_at(e,s.home,enemies) and not marked and shooters<2
+        and s.breakAt and now-s.breakAt>=2.4 and burst==0
+    if rallyWall then critical=false end
     if walking then
         s.reason="moving"
         if s.transfer and (not alive(s.transfer) or j and j.urgent and j.f~=s.transfer
@@ -4306,10 +4342,13 @@ local function plan(e,p,game,R,enemies,now)
         end
     elseif now<s.wait and not abort and (not critical or s.healing) then return end
     if critical then
+        if not s.healing or burst>0 then s.breakAt=now end
         s.healing=true
         s.dive,s.return_at,s.strike=nil,nil,nil
-    elseif s.healing and hp>=p.resume and (p.reach or not lethal_at(e,s.home,enemies)) then
+    elseif s.healing and (hp>=p.resume or rallyWall) and (p.reach or not lethal_at(e,s.home,enemies)) then
         s.healing,s.regroup=nil,true
+    elseif hp>=p.resume then
+        s.breakAt=nil
     end
     -- Homing projectiles already in flight still hit. Break the next volley.
     if archer and not s.dive and (marked or shooters>1 or s.healing or burst>0 or s.strike and s.strike<=now) then

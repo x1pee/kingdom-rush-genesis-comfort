@@ -235,7 +235,7 @@ a.health.hp=55 a.regen.last_hit_ts=.02
 step(.1)
 a.health.hp=54 a.regen.last_hit_ts=.2
 step(.1) step(4.95)
-check("five full seconds after hit",M.rate(a)==3.5)
+check("five full seconds after hit",M.rate(a)==.3)
 
 -- If the escape cell closes during a hammer approach, abort in place.
 a,f=hammer()
@@ -436,9 +436,11 @@ for name in pairs(AI.profiles) do
  a.unit.damage_factor=1.5
  a.health.hp=math.floor(a.health.hp_max*.45)
  a.soldier.target_id=2
+ local weight=name=="hero_malik" and .75 or 1
  local base=M.rate(a)
  step(.1)
- check(math.abs(a.unit.damage_factor-1.2)<.00001,"rookie damage")
+ if name=="hero_malik" then base=M.rate(a) end
+ check(math.abs(a.unit.damage_factor-1.2*weight)<.00001,"rookie damage")
  apply(a,f,15) apply(f,a,8)
  local second=enemy(name=="hero_drakkan" and 546 or 608) second.id=3
  s.entities[3]=second
@@ -452,7 +454,7 @@ for name in pairs(AI.profiles) do
  local hp=a.health.hp_max
  for i=1,12 do apply(a,f,330) end
  step(.18)
- check(R.roster[a].rank==5 and a.health.hp_max>hp and math.abs(a.unit.damage_factor-1.86)<.00001,"rank progression")
+ check(R.roster[a].rank==5 and a.health.hp_max>hp and math.abs(a.unit.damage_factor-1.86*weight)<.00001,"rank progression")
  local full=a.health.hp_max
  step(.25) check(a.health.hp_max==full,"no stacking")
  a.health.dead=true step(.11) a.health.dead=false step(.11)
@@ -533,20 +535,20 @@ check(not a.nav_rally.new or a.nav_rally.pos.x>453,"do not cut through forbidden
 grid.cell_type=nil TERRAIN_NOWALK=oldTerrain
 local expected={
     hero_bolin=0.6,
-    hero_illiana=1.5,
+    hero_illiana=1.3,
     hero_zefira=2.8,
-    hero_myriath=3.4,
+    hero_myriath=3,
     hero_ashbite=2.2,
     hero_faustus=2.4,
     hero_drakkan=3.2,
     hero_osnir=4.4,
-    hero_princess=5.7,
-    hero_oni=8.2,
-    hero_connor=9.9,
-    hero_ignus=12.3,
-    hero_gerald=21,
-    hero_rhodes=24,
-    hero_malik=22.4,
+    hero_princess=5.3,
+    hero_oni=3.8,
+    hero_connor=3.2,
+    hero_ignus=9.5,
+    hero_gerald=14.7,
+    hero_rhodes=17.3,
+    hero_malik=0.7,
 }
 for name,rate in pairs(expected) do
  s=battle()
@@ -557,6 +559,61 @@ for name,rate in pairs(expected) do
  step(.01) check(M.rate(a)==rate,"rest "..name)
  a.health.hp=a.health.hp-2
  step(.1) check(M.rate(a)==slow,"reset "..name)
+end
+-- Outliers in the original roster stay bound to the current battle.
+do
+ local tank,foe=stage_pair("hero_malik",480)
+ tank.unit.damage_factor=1
+ tank.health.dead_lifetime=30
+ tank.health.hp=100
+ step(.1)
+ local v=R.roster[tank]
+ assert(tank.health.hp==145 and tank.health.hp_max==290 and tank.health.dead_lifetime==14)
+ assert(math.abs(tank.unit.damage_factor-.60)<.00001 and M.rate(tank)==.3)
+ v.rank=5 step(.1)
+ assert(tank.health.hp_max==390 and tank.health.dead_lifetime==9)
+ assert(math.abs(tank.unit.damage_factor-.93)<.00001)
+ tank.hero.level=10 tank.health.hp_max=470 tank.health.hp=470
+ step(.1) step(.1)
+ assert(tank.health.hp_max==917 and tank.health.hp==917,"native level reset")
+ tank.health.dead=true tank.health.hp=0 step(.1)
+ tank.health.dead=false tank.health.hp=470 tank.health.hp_max=470
+ tank.health.dead_lifetime=30 tank.unit.damage_factor=1 step(.1) step(.1)
+ assert(v.deaths==1 and (v.healed or 0)==0,"a reserve or revive is not regeneration")
+ assert(tank.health.hp_max==917 and tank.health.dead_lifetime==9 and math.abs(tank.unit.damage_factor-.93)<.00001)
+ tank.health.dead_lifetime=6 step(.1)
+ assert(tank.health.dead_lifetime==6,"faster native revive")
+ local fighter,enemy=stage_pair("hero_connor",491)
+ fighter.hero.skills={skill_a={level=3}}
+ fighter.health.hp=40
+ step(.05)
+ local slow=M.rate(fighter)
+ apply(enemy,fighter,4) step(.05)
+ assert(M.rate(fighter)==slow,"no free sustain on damage alone")
+ apply(fighter,enemy,4) step(.05)
+ assert(M.rate(fighter)>=13 and M.rate(fighter)<=14,"low-health counterattack")
+ fighter.health.hp=170 step(.1)
+ assert(M.rate(fighter)<2,"bonus tapers off")
+ fighter.health.hp=35 step(1.85)
+ assert(M.rate(fighter)==slow,"no stale effects")
+ assert(R.roster[fighter].healed==2 and R.roster[fighter].peak==14,"healing totals")
+ -- Verify the long shot bonus is lost while under fire and cannot proc at point blank.
+ local gunner,foe=stage_pair("hero_bolin",630)
+ gunner.health.hp=80 step(.1)
+ apply(gunner,foe,12) step(.1)
+ assert(M.rate(gunner)==.8,"safe shot")
+ apply(foe,gunner,12) step(.1)
+ assert(M.rate(gunner)==.4,"under fire")
+ foe.pos.x=480 apply(gunner,foe,12) step(.1)
+ assert(M.rate(gunner)==.4,"point blank")
+end
+do
+ local wall,enemy=stage_pair("hero_malik",489)
+ wall.health.hp=30 step(.12) assert(wall.nav_rally.new)
+ arrive(wall) enemy.pos.x=573
+ step(.31) assert(not wall.nav_rally.new,"disengage before returning")
+ step(2.2)
+ assert(wall.health.hp/wall.health.hp_max<.27 and wall.nav_rally.new,"wall stuck recovering")
 end
 -- A replacement entity for a fallen hero keeps the battle career once.
 a,f=stage_pair("hero_gerald",489)

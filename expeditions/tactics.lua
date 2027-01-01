@@ -21,8 +21,8 @@ local profiles={
     hero_drakkan ={style="blink",  low=.37, resume=.69, min=50, reach=220, step=29, band=.64},
     hero_gerald  ={style="shield", low=.26, resume=.56, step=19},
     hero_rhodes  ={style="guard",  low=.24, resume=.55, step=16},
-    hero_connor  ={style="risk",   low=.23, resume=.53, step=26},
-    hero_malik   ={style="cleave", low=.33, resume=.65, step=28},
+    hero_connor  ={style="risk",   low=.18, resume=.46, step=26},
+    hero_malik   ={style="cleave", low=.16, resume=.27, step=28},
     hero_oni     ={style="duel",   low=.30, resume=.58, step=24},
     hero_ignus   ={style="burn",   low=.35, resume=.64, step=30},
     hero_princess={style="parry",  low=.37, resume=.67, step=25},
@@ -584,7 +584,7 @@ local function plan(e,p,game,R,enemies,now)
         s.automatic,s.victim,s.lock,s.intercept,s.next_hit=nil,nil,nil,nil,nil
         s.stamps,s.reserved,s.regroup={},{},nil
         s.wait=now
-        s.manual,s.dive,s.return_at,s.strike,s.healing=nil,nil,nil,nil,nil
+        s.manual,s.dive,s.return_at,s.strike,s.healing,s.breakAt=nil,nil,nil,nil,nil,nil
     end
     if (game.comfort_orders and game.comfort_orders[e]) or
         (game.comfort_routes and game.comfort_routes[e]) then
@@ -636,6 +636,12 @@ local function plan(e,p,game,R,enemies,now)
     local abort=s.dive and (not f or f~=s.victim or pack>1 or stunned(f)
         or now>=s.dive or hp<.56 or lethal or lethal_at(e,s.last,enemies))
     local critical=lethal or hp<=p.low or (burst>.11 and hp<min(.65,p.low+burst)) or (near>=3 and hp<p.low+.14)
+    -- A wall cannot wait for an entire wave to heal. Rejoin after one
+    -- short disengagement when neither end of the route is a lethal zone.
+    local rallyWall=e.template_name=="hero_malik" and (f or j) and not lethal
+        and not lethal_at(e,s.home,enemies) and not marked and shooters<2
+        and s.breakAt and now-s.breakAt>=2.4 and burst==0
+    if rallyWall then critical=false end
     if walking then
         s.reason="moving"
         if s.transfer and (not alive(s.transfer) or j and j.urgent and j.f~=s.transfer
@@ -662,10 +668,13 @@ local function plan(e,p,game,R,enemies,now)
         end
     elseif now<s.wait and not abort and (not critical or s.healing) then return end
     if critical then
+        if not s.healing or burst>0 then s.breakAt=now end
         s.healing=true
         s.dive,s.return_at,s.strike=nil,nil,nil
-    elseif s.healing and hp>=p.resume and (p.reach or not lethal_at(e,s.home,enemies)) then
+    elseif s.healing and (hp>=p.resume or rallyWall) and (p.reach or not lethal_at(e,s.home,enemies)) then
         s.healing,s.regroup=nil,true
+    elseif hp>=p.resume then
+        s.breakAt=nil
     end
     -- Homing projectiles already in flight still hit. Break the next volley.
     if archer and not s.dive and (marked or shooters>1 or s.healing or burst>0 or s.strike and s.strike<=now) then

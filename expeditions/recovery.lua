@@ -2,29 +2,26 @@
 local M={rest_delay=5, rest_factor=5}
 local band=require("bit").band
 local floor,min,max=math.floor,math.min,math.max
+-- % of actual maximum per second at levels 1 and 10, then the rest multiplier.
 local rates={
-    hero_bolin=.4, hero_illiana=.6, hero_zefira=.8, hero_myriath=.9,
-    hero_ashbite=.7, hero_faustus=.8, hero_drakkan=.9, hero_osnir=1.1,
-    hero_princess=1.3, hero_oni=1.7, hero_connor=1.9, hero_ignus=2.2,
-    hero_gerald=3.0, hero_rhodes=3.2, hero_malik=3.5,
+    hero_bolin={0.23,0.21,1.5},
+    hero_illiana={0.33,0.29,2.5},
+    hero_zefira={0.53,0.5,3.5},
+    hero_myriath={0.49,0.54,3.8},
+    hero_ashbite={0.31,0.27,3.2},
+    hero_faustus={0.34,0.3,3},
+    hero_drakkan={0.39,0.38,3.6},
+    hero_osnir={0.42,0.37,4},
+    hero_princess={0.61,0.64,4.4},
+    hero_oni={0.46,0.4,4.8},
+    hero_connor={0.48,0.5,3.2},
+    hero_ignus={0.83,0.87,5.6},
+    hero_gerald={0.94,0.97,7},
+    hero_rhodes={1.15,1.2,7.5},
+    hero_malik={0.11,0.1,2.2},
 }
-local rest={
-    hero_bolin=1.5,
-    hero_illiana=2.5,
-    hero_zefira=3.5,
-    hero_myriath=3.8,
-    hero_ashbite=3.2,
-    hero_faustus=3,
-    hero_drakkan=3.6,
-    hero_osnir=4,
-    hero_princess=4.4,
-    hero_oni=4.8,
-    hero_connor=5.2,
-    hero_ignus=5.6,
-    hero_gerald=7,
-    hero_rhodes=7.5,
-    hero_malik=6.4,
-}
+local rest={}
+for id,v in pairs(rates) do rest[id]=v[3] end
 local guests={
     hero_stage_05_alleria={base=.6,rest=2.6},
     hero_stage_22_alleria={base=.8,rest=2.9},
@@ -32,7 +29,7 @@ local guests={
     hero_stage_18_denas={base=3.8,rest=6.9},
     hero_stage_15_lord_blackburn={base=3.1,rest=6.1},
 }
-for id,v in pairs(guests) do rates[id],rest[id]=v.base,v.rest end
+for id,v in pairs(guests) do rest[id]=v.rest end
 local states
 local function flagged(e,flag)
     local f=e.vis and e.vis.flags
@@ -50,7 +47,7 @@ function M.boss(e)
     return e.boss or type(e.enemy)=="table" and e.enemy.boss or
         (e.template_name or ""):find("boss",1,true)~=nil
 end
-local function rounded(x) return floor(x*10+.5)/10 end
+local function rounded(x) return floor(x*10+.50000001)/10 end
 local current
 -- One response per original kit. A bonus requires an actual event, never a timer guess.
 local function skill(o,id)
@@ -72,7 +69,7 @@ local function personal(e,v,now)
     local hp=h.hp/h.hp_max
     local skills=e.hero.skills
     local a,b=skill(skills,"skill_a"),skill(skills,"skill_b")
-    local factor=1+v.rank*.065
+    local factor=1+v.rank*.03
     local extra=0
     if guests[name] then
         if name=="hero_stage_18_denas" then
@@ -81,10 +78,12 @@ local function personal(e,v,now)
             if close and (group or hp<.6) then extra=1.35 end
         elseif far and not hurt then extra=group and 1 or .5 end
     elseif name=="hero_zefira" then
-        if close then extra=.9+.26*a end
+        if close then extra=h.hp_max*(.006+.0018*a) end
         if hurt and skill(skills,"skill_b")>0 then extra=extra+.2*b end
     elseif name=="hero_bolin" then
-        if group and far then extra=.85+.25*a elseif far and v.distance>=140 then extra=.35+.14*b end
+        if far and v.distance>=140 then
+            if group then extra=.65+.22*a elseif not hurt then extra=.35+.14*b end
+        end
     elseif name=="hero_illiana" then
         if far and not hurt then extra=(group and .85 or .45)+.18*a end
     elseif name=="hero_osnir" then
@@ -100,19 +99,23 @@ local function personal(e,v,now)
     elseif name=="hero_gerald" then
         if block then extra=.5+.3*a+(hurt and .3*b or 0) end
     elseif name=="hero_rhodes" then
-        if block and hp<.7 then extra=1.25+.4*b end
+        if block and hp<.7 then extra=h.hp_max*(.009+.003*b) end
     elseif name=="hero_malik" then
-        if group and close then extra=1.15+.35*b end
+        if group and close then extra=h.hp_max*(.001+.00025*b) end
     elseif name=="hero_oni" then
-        if close and hp<.55 then extra=1.25+.3*b end
+        if close and hp<.55 then extra=.55+.19*b end
     elseif name=="hero_connor" then
-        if close and hurt then extra=.9+.35*a end
+        -- A two-way exchange, not a permanent low-HP or damage-taken buff.
+        if close and hurt then
+            local pressure=min(1,max(0,(.8-hp)/.6))
+            extra=h.hp_max*(.004+(.04+.007*a)*pressure*pressure)
+        end
     elseif name=="hero_princess" then
         if hurt and close then extra=.85+.28*a elseif active(v.volley,now,2) then extra=.55+.2*b end
     elseif name=="hero_ignus" then
         if group or active(v.kill,now,1.5) then extra=1+.28*b end
     end
-    -- Do not multiply temporary combat sustain by the separate fivefold rest bonus.
+    -- Do not multiply temporary combat sustain by the separate rest bonus.
     return factor,extra
 end
 -- The UI's A slot corresponds to the soldier's B power in Genesis 3.00.018.
@@ -143,8 +146,15 @@ local function base(e,units)
     end
     if e.hero then
         local level=type(e.hero)=="table" and tonumber(e.hero.level) or 1
-        local r=rates[e.template_name] or (e.ranged and .6 or 1.5)
-        return rounded(r*(1+min(9,max(0,level-1))*.05))
+        local profile=rates[e.template_name]
+        local levelIndex=min(9,max(0,level-1))
+        if profile then
+            local pct=profile[1]+(profile[2]-profile[1])*levelIndex/9
+            return max(.1,rounded(h.hp_max*pct/100))
+        end
+        local guest=guests[e.template_name]
+        local r=guest and guest.base or (e.ranged and .6 or 1.5)
+        return rounded(r*(1+levelIndex*.05))
     end
     if e.soldier or e.reinforcement or e.summon or (e.unit and flagged(e,F_FRIEND)) then
         local soldier=type(e.soldier)=="table" and e.soldier
@@ -331,6 +341,10 @@ function M.tick(R,store,dt)
                     s.pool=s.pool-gain
                     s.spent=(s.spent or 0)+gain
                     if s.allowance<1 then s.rate=0 end
+                end
+                if detail then
+                    detail.healed=(detail.healed or 0)+min(gain,h.hp_max-h.hp)
+                    detail.peak=max(detail.peak or 0,s.rate)
                 end
                 if gain>0 then h.hp=min(h.hp_max,h.hp+gain) end
                 s.bank=max(0,amount-floor(amount+1e-8))
