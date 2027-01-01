@@ -95,7 +95,7 @@ game.comfort_orders[a]=nil
 AI.manual(a,true)
 step(.11) assert(a.nav_rally.new,"release to AI")
 a.nav_rally.new=false
-AI.manual(a,false)
+AI.manual(a,false,s.tick_ts)
 a.unit.is_stunned=true
 step(2) assert(not a.nav_rally.new)
 a.unit.is_stunned=false
@@ -280,15 +280,18 @@ do
   gui.selected_entity=a
   step(.11)
   s.entities[2]=nil
-  check("release key "..key,gui:keypressed(key,false))
+  AI.manual(a,false,s.tick_ts)
+  check("cancel key "..key,gui:keypressed(key,false))
   arrive(a)
   s.entities[2]=f f.pos.x=a.pos.x+25
   a.hero.skills.skill_a.disabled=true
   step(.5)
-  check("auto resumed "..key,a.nav_rally.new and gap(a.nav_rally.pos,f.pos)>70)
+  check("cancel preserves manual priority "..key,not a.nav_rally.new)
   local _,rejected=ground(game,{},empty)
-  step(1)
-  check("invalid click preserves AI move",not rejected and a.nav_rally.new)
+  step(2.9)
+  check("invalid click does not shorten manual window",not rejected and not a.nav_rally.new)
+  step(.2)
+  check("auto resumes without a key "..key,a.nav_rally.new and gap(a.nav_rally.pos,f.pos)>70)
   gui.c_set_rally=function()
    a.nav_rally.center=v(400,370) a.nav_rally.pos=v(400,370) a.nav_rally.new=true
    a.motion.arrived=false
@@ -299,6 +302,8 @@ do
   check("manual destination protected",ok and a.nav_rally.pos.x==400)
   arrive(a)
   step(1.1)
+  check("manual after arrival",not a.nav_rally.new)
+  step(2.3)
   check("resume after accepted order",a.nav_rally.new and a.nav_rally.pos.x<400)
  end
  gui.selected_entity=nil gui.mode=oldMode gui.window=oldWindow
@@ -319,6 +324,26 @@ do
 local count=0
 local function check(ok,msg) assert(ok,msg) count=count+1 end
 local prev=package.loaded.path_db
+a,f=stage_pair("hero_bolin",485)
+AI.manual(a,false,s.tick_ts)
+step(2.9)
+check(not a.nav_rally.new,"move has priority")
+AI.manual(a,false,s.tick_ts)
+step(2)
+check(not a.nav_rally.new,"renew manual window")
+step(1.6)
+check(a.nav_rally.new,"automatic without S")
+a,f=stage_pair("hero_bolin",485)
+game.comfort_orders[a]={target=f,holding=true,expires=AI.manual(a,false,s.tick_ts)}
+step(3.3) check(not a.nav_rally.new and game.comfort_orders[a],"focus protected")
+step(.3) check(a.nav_rally.new and not game.comfort_orders[a],"focus expires")
+a,f=stage_pair("hero_gerald",482)
+game.comfort_routes[a]={{}}
+AI.manual(a,false,s.tick_ts)
+a.health.hp=12 step(5)
+check(not a.nav_rally.new,"finish queued route")
+game.comfort_routes[a]=nil step(.2)
+check(a.nav_rally.new,"resume after long route")
 local P={paths={{ { } },{ { } }},average_node_dist=6}
 for i=1,151 do
  P.paths[1][1][i]=v(60+i*6,360)
@@ -533,6 +558,41 @@ for name,rate in pairs(expected) do
  a.health.hp=a.health.hp-2
  step(.1) check(M.rate(a)==slow,"reset "..name)
 end
+-- A replacement entity for a fallen hero keeps the battle career once.
+a,f=stage_pair("hero_gerald",489)
+a.unit.damage_factor=1
+step(.11)
+apply(a,f,240) step(.1)
+check(R.roster[a].rank==1,"rank before replacement")
+a.health.dead=true step(.1)
+local revived=actor("hero_gerald")
+revived.unit.damage_factor=1
+s.entities[1]=revived
+step(.12)
+check(R.roster[revived].rank==1 and revived.unit.damage_factor==.9,"replacement entity lost veteran rank")
+local clone=actor("hero_gerald")
+clone.id=3 clone.is_clone=true clone.unit.damage_factor=1
+s.entities[3]=clone step(.1)
+check(not R.roster[clone] and clone.unit.damage_factor==1 and not clone.nav_rally.new,"clone should not borrow rank")
+-- Wounded ranged hero en route must cancel instead of repeating the same order.
+a,f=stage_pair("hero_bolin",750)
+local oldP=package.loaded.path_db
+package.loaded.path_db=P
+a.pos=v(100,360) a.nav_rally.center=a.pos lane(f,110)
+step(.11)
+check(a.nav_rally.new,"start transfer")
+local issued=a.nav_rally.pos
+a.pos=v(440,360) a.nav_rally.new=false a.motion.arrived=false a.health.hp=15
+step(.24)
+check(a.nav_rally.new and gap(a.nav_rally.pos,issued)>24 and gap(a.nav_rally.pos,a.pos)<2,"unsafe transfer repeated")
+package.loaded.path_db=oldP
+a,f=stage_pair("hero_illiana",580)
+f.ranged={attacks={{max_range=150,min_range=60}}}
+local missile={id=3,bullet={source_id=f.id,target_id=a.id}}
+s.entities[3]=missile
+step(.12)
+apply(missile,a,12)
+check(R.roster[a].taken==12 and R.roster[a].attacker==f,"identify shooter through projectile")
 local fs=love.filesystem
 local data={}
 love.filesystem={isFile=function(n)return data[n]~=nil end,write=function(n,b)data[n]=b return true end,
@@ -552,8 +612,75 @@ s=battle()
 print("Defense, ranged pressure, veterancy, recovery and replay journal",count)
 end
 
+do
+ local function entry(tier,cap,hp,isBoss)
+  local st=battle()
+  st.level_difficulty=tier
+  local u={id=1,template_name="hostile",enemy={boss=isBoss},health={hp=hp,hp_max=cap}}
+  st.entities={u} s=st step(.05)
+  return u
+ end
+ local u=entry(4,200,100,false)
+ u.health.hp=200 step(.1)
+ assert(u.health.hp<=150 and u.health.hp>100,"stacked heals need a shared recipient limit")
+ assert(M.rate(u)==0,"passive heal overlaps a cast")
+ local hp=u.health.hp
+ step(2)
+ assert(u.health.hp==hp,"passive suppression")
+ step(1.1) assert(M.rate(u)>0,"suppression must end")
+ local shield=entry(4,200,100,false)
+ shield.health.ignore_damage=true shield.health.hp=200 step(.1)
+ assert(shield.health.hp==200,"protected transition")
+ shield.health.ignore_damage=false shield.health.hp_max=500 shield.health.hp=500 step(.1)
+ assert(shield.health.hp==500,"scripted phase")
+ local ally={soldier={},health={hp=100,hp_max=200}}
+ s.entities[2]=ally step(.1)
+ ally.health.hp=200 step(.1)
+ assert(ally.health.hp==200,"friendly spell healing")
+ local mixed=entry(4,200,120,false)
+ s.damage_queue={{source_id=27,target_id=1,damage_applied=80}}
+ mixed.health.hp=160 step(.1)
+ assert(mixed.health.hp<=90,"same tick damage and healing")
+ s.damage_queue={} step(.1)
+ assert(mixed.health.hp<=90 and mixed.health.hp>=40,"damage applied once")
+ local ordinary=entry(2,200,110,false)
+ ordinary.health.hp=126 step(.15)
+ assert(ordinary.health.hp==126,"small heals must survive")
+ local clock=entry(2,200,140,false)
+ for k=1,90 do
+  s.damage_queue={{source_id=27,target_id=1,damage_applied=2}}
+  clock.health.hp=math.max(1,clock.health.hp-2)
+  if k%4==0 then clock.health.hp=math.min(200,clock.health.hp+140)end
+  step(1)
+ end
+ assert(clock.health.hp<60 and M.rate(clock)==0,"repeat heals must wear out")
+ print("Stacking, phase, simultaneous damage and ally safeguards OK")
+end
+
 -- A repeatable timing model, not an engine playthrough. Same hero and pursuer
 -- with and without footwork. Only count impacts after a completed windup.
+do
+ local count=0
+ for name,p in pairs(AI.guests) do
+    local h,f=stage_pair(p.reach and "hero_illiana" or "hero_gerald",490)
+    h.template_name=name h.unit.damage_factor=1 h.health.hp=20
+    h.ui={can_click=false}
+    step(.12) assert(not h.nav_rally.new,"scripted guest protected")
+    h.ui.can_click=true step(.2)
+    assert(h.nav_rally.new and gap(h.nav_rally.pos,f.pos)>80,"guest disengage")
+    local rate=M.rate(h)
+    assert(rate>0)
+    for i=1,12 do
+        s.damage_queue={{source_id=1,target_id=2,damage_applied=320}}
+        R.pack.service.damage(R,s)
+    end
+    step(.15)
+    assert(R.roster[h].rank==5 and M.rate(h)>rate and h.unit.damage_factor==1.24,"guest progression")
+    count=count+1
+ end
+ assert(count==5)
+ print("Scripted allied variants",count)
+end
 local function duel(id,enabled)
  local a,f=stage_pair(id,489)
  local data=stats.heroes[id]
@@ -584,7 +711,7 @@ local function duel(id,enabled)
         release=nil
     end
     if not a.motion.arrived then
-        toward(a.pos,a.nav_rally.pos,speed*dt)
+        toward(a.pos,a.nav_rally.pos,(a.motion.max_speed or speed)*dt)
         if gap(a.pos,a.nav_rally.pos)<.5 then arrive(a) end
     end
     local d=gap(a.pos,f.pos)

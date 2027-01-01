@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.9.0
+# Genesis Expeditions 0.9.1
 
 Balance update for Kingdom Rush Genesis 3.00.018 on Windows. The campaign uses the original roster, towers, spells, upgrades and menus. The wave adjustments, Comfort controls and lower hero panel remain. No extra menus or hotbar are required.
 
 ## Install on Windows
 
-Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.0.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
+Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.1.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
 
 * **Normal game shortcut** — follow the [profile instructions](../README.md#installation) with `expeditions/build/GenesisComfort.lua`. This replaces the previous custom script in the active game profile. Keep your save slots and settings.
 * **Expeditions shortcuts** — open PowerShell in the extracted `expeditions` folder and run the command below with your game directory. This installer updates separate profiles only. Existing profiles keep their saves. New profiles start with copies of available slots. If you play both ways, update both installations.
@@ -17,7 +17,7 @@ Open `outputs\Expeditions` in the parent folder. **Кампания** runs the c
 
 ## Battle initiative
 
-Heroes can move to another lane and intercept near a visible exit. One available grounded hero may take damage to stop a leak when a soldier cannot hold it. Heroes consider missile pressure, use short movement bursts on legal routes (+22%, or +32% when reversing, for up to 0.38 seconds) and preserve native skill windups. An identified single basic attack can trim two frames after a melee impact or three after a projectile appears. The attack cooldown stays unchanged. Manual targets and Shift routes take priority. **S** clears a hero's orders and resumes automatic play. The Russian key names Ы and И are accepted.
+Heroes can move to another lane and intercept near a visible exit. One available grounded hero may take damage to stop a leak when a soldier cannot hold it. Heroes consider missile pressure, use short movement bursts on legal routes (+22%, or +32% when reversing, for up to 0.38 seconds) and preserve native skill windups. An identified single basic attack can trim two frames after a melee impact or three after a projectile appears. The attack cooldown stays unchanged. Each accepted command gives that hero 3.5 simulation seconds of manual priority, renewed on the next order. Target focus expires automatically. Accepted routes can finish. **S** cancels the order without changing the timer. The Russian key names Ы and И are accepted.
 
 The team planner draws on [OpenHyperAI base defense](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/main/bots/FunLib/aba_defend.lua) and [retreat scoring](https://github.com/forest0xia/dota2bot-OpenHyperAI/blob/main/bots/mode_retreat_generic.lua). All movement and scoring logic here is local to Genesis.
 
@@ -37,6 +37,10 @@ Each of the 15 heroes gains a situational passive. Some react to close hits, swi
 
 Level 3 and 4 knight barracks improve recovery for wounded soldiers who are holding a target. Elven barracks at those levels improve recovery after disengaging. Standard enemies gain 0.03 to 1.2 HP per second. Bosses gain 0.6 to 8. Neither group receives the allied rest bonus.
 
+## Enemy healing
+
+Healing sources share a recipient limit. Standard enemy healing can total 35%, 40%, 45% or 50% of maximum HP across the four difficulty tiers. For bosses the limits are 16%, 18%, 20% and 22%. A second, smaller pool refills over eight seconds. An outside heal pauses passive recovery for three seconds. Vulnerable combatants are checked before the engine applies damage, and direct healing between ticks is accounted for using actual damage. Scripted invulnerability and changes to maximum HP are excluded from the direct heal calculation.
+
 ## Window
 
 The Windows borderless client spans the desktop with one extra pixel on each side to avoid an exact display-size match. VSync stays on. This is a workaround for intermittent black frames. Physical display behavior is unverified. For exact desktop dimensions, create an empty `ComfortExactSize.txt` in the relevant game profile and relaunch.
@@ -49,6 +53,7 @@ Run from this directory using 64-bit Python and a trusted local installation.
 python -B -X utf8 build.py
 python -B -X utf8 tests/hotfix.py "<game directory>"
 python -B -X utf8 tests/combat.py "<game directory>"
+python -B -X utf8 tests/roster_balance.py "<game directory>"
 python -B -X utf8 tests/navigation.py "<game directory>"
 1..4 | ForEach-Object { python -B -X utf8 levels/test_balance.py "<game directory>" --difficulty $_ }
 ```

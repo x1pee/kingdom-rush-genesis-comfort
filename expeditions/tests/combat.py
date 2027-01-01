@@ -10,6 +10,9 @@ def test():
  print(run(game,r'''local function service()
 '''+p.read_text("utf8")+r'''
 end
+local recovery=(function()
+'''+(root/"recovery.lua").read_text("utf8")+r'''
+end)()
 local function log()end
 local logger=setmetatable({level=1,PARANOID_LEVEL=0,error=print},{__index=function()return function()end end})
 logger.new=function() return logger end logger.hp=logger logger.xp=logger
@@ -35,16 +38,34 @@ local sim=simulator()
 sim:init(st,{health=systems.health},{"health"},1/30)
 st.entities={e,f} st.tick_ts=1 st.paused=false st.damage_queue={d}
 e.template_name="hero_gerald" e.unit.damage_factor=1 e.hero.level=1
-local R={pack={trace={event=function()end},tactics={profiles={hero_gerald=true}}},battle=st,failed={},log=print}
+local R={pack={recovery=recovery,trace={event=function()end},tactics={profiles={hero_gerald=true}}},battle=st,failed={},log=print}
 package.loaded['klove.simulation']=sim
 local M=service()
 M.start(R,st)
+recovery.start(R)
+recovery.tick(R,st,1/30)
 M.tick(R,st)
-assert(R.observer and #sim.systems_on_update==2)
+assert(R.observer and #sim.systems_on_update==3)
 M.start(R,st)
-assert(#sim.systems_on_update==2,"observer duplicated")
+assert(#sim.systems_on_update==3,"observer duplicated")
 for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,1,st)end
 M.tick(R,st)
 assert(R.roster[e].xp==25 and f.health.hp==85 and e.unit.damage_factor==.8)
-return "Native health update, observer idempotence and applied damage credit OK"''',[("sys","all/systems.lua"),("simulator","lib/klove/simulation.lua")]))
+recovery.tick(R,st,1/30)
+-- Simulate native heal before the next engine hit. Test a real lethal deadline.
+f.health.hp=110
+st.damage_queue={{source_id=1,target_id=2,value=75,damage_type=1,damage_result=0}}
+st.tick_ts=2
+for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,2,st)end
+assert(f.health.hp==82 and R.roster[e].xp==50,"pre-damage clamp and credit")
+recovery.tick(R,st,1/30)
+assert(f.health.hp==82 and R.recovery[f].spent==22,"one payment only")
+R.recovery[f].allowance=0
+R.recovery[f].hp=12
+f.health.hp=110
+st.damage_queue={{source_id=1,target_id=2,value=75,damage_type=1,damage_result=0}}
+st.tick_ts=3
+for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,3,st)end
+assert(f.health.hp<=0 and not next(R.failed),"healing cannot hide lethal damage")
+return "Native health dispatch, freshness, pre-damage healing and lethal hit OK"''',[("sys","all/systems.lua"),("simulator","lib/klove/simulation.lua")]))
 test()

@@ -86,7 +86,7 @@ local function ground_order(game, ctx, check)
             end
         end
         call_with_field(gui, "c_deselect", keep_selection, gui.c_set_rally, ctx)
-        mod.expedition.pack.tactics.manual(unit, false)
+        mod.expedition.pack.tactics.manual(unit, false, game.store.tick_ts)
         return true, true
     end
     return true, false
@@ -273,6 +273,7 @@ local function add_waypoint(game, unit, ctx)
         game.comfort_routes[unit] = route
     end
     route[#route + 1] = point
+    mod.expedition.pack.tactics.manual(unit, false, game.store.tick_ts)
     return true
 end
 
@@ -303,7 +304,7 @@ local function advance_routes(game, store)
     end
 end
 
--- Give the selected hero back to the team planner.
+-- Cancel the order without changing the existing manual window.
 local function stop_unit(game, unit)
     game.comfort_orders[unit], game.comfort_routes[unit] = nil, nil
     if not unit.hero or unit.nav_rally.new or (unit.motion and unit.motion.arrived == false) then
@@ -346,7 +347,7 @@ local function attack_order(game, ctx)
         if not accepted then return true end
     end
     game.comfort_routes[unit] = nil
-    mod.expedition.pack.tactics.manual(unit, false)
+    order.expires = mod.expedition.pack.tactics.manual(unit, false, game.store.tick_ts)
     game.comfort_orders[unit] = order
     return true
 end
@@ -359,6 +360,8 @@ local function update_orders(game)
         local target = order.target
         if not can_move(unit) or store.entities[unit.id] ~= unit or
             (target and (not enemy_alive(target) or store.entities[target.id] ~= target)) then
+            game.comfort_orders[unit] = nil
+        elseif order.expires and store.tick_ts >= order.expires then
             game.comfort_orders[unit] = nil
         elseif store.tick_ts >= order.next_check then
             order.next_check = store.tick_ts + 0.06
@@ -1511,7 +1514,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.9.0"}
+local R={pack={},failed={},version="0.9.1"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -2909,12 +2912,19 @@ local min,max,floor=math.min,math.max,math.floor
 local thresholds={180,480,1000,1900,3300}
 local factors={.8,.90,1,1.08,1.16,1.24}
 local function hero(R,e)
-    return e and not e.enemy and type(e.hero)=="table" and not e.hero.is_clone and not e.is_clone and R.pack.tactics.profiles[e.template_name]
+    return e and not e.enemy and type(e.hero)=="table" and not e.hero.is_clone and not e.is_clone and (R.pack.tactics.profiles[e.template_name] or R.pack.tactics.guests and R.pack.tactics.guests[e.template_name])
 end
 local function roster(R,e)
     local v=R.roster[e]
     if v then return v end
     v={rank=0,xp=0,done=0,taken=0,kills=0,applied=1,bonus=0,report=0}
+    -- A respawn can replace the table. Carry counters only, never the old
+    -- entity's modifiers, HP, animation state or recent attack timestamps.
+    local prior=R.fallen[e.template_name]
+    if prior and prior.dead and not e.health.dead then
+        v.rank,v.xp,v.done,v.taken,v.kills=prior.rank,prior.xp,prior.done,prior.taken,prior.kills
+        R.fallen[e.template_name]=nil
+    end
     R.roster[e]=v
     return v
 end
@@ -2963,6 +2973,13 @@ local function resolve(R,st,d)
     if amount<=0 then return end
     local now=st.tick_ts
     local trace=R.pack.trace
+    local body=target.enemy and R.recovery and R.recovery[target]
+    if body and not target.health.ignore_damage and not target.health.invulnerable then
+        body.incoming=(body.incoming or 0)+amount
+    end
+    if source and source.bullet and not source.enemy then
+        source=units[source.bullet.source_id] or source
+    end
     if hero(R,target) and source and source.enemy then
         local v=roster(R,target)
         v.taken=v.taken+amount
@@ -3000,7 +3017,7 @@ end
 function M.start(R,st)
     if R.serviceStore==st then return end
     R.serviceStore=st
-    R.roster={}
+    R.roster,R.fallen={},{}
     R.counted=setmetatable({},{__mode="k"})
     local sim=package.loaded["klove.simulation"]
     local list=sim and sim.systems_on_update
@@ -3012,6 +3029,14 @@ function M.start(R,st)
                     table.insert(list,i+1,{name="genesis_service",on_update=function(_,dt,ts,store)
                         local ok,err=pcall(M.damage,R,store)
                         if not ok and not R.failed.damage then R.failed.damage=tostring(err) R.log(err) end
+                    end})
+                end
+                if R.pack.recovery and R.pack.recovery.before_damage and
+                    not (list[i-1] and list[i-1].name=="genesis_healing") then
+                    table.insert(list,i,{name="genesis_healing",on_update=function(_,dt,ts,store)
+                        if R.failed.preheal then return end
+                        local ok,err=pcall(R.pack.recovery.before_damage,R,store)
+                        if not ok then R.failed.preheal=tostring(err) R.log(err) end
                     end})
                 end
                 R.observer=true
@@ -3026,6 +3051,15 @@ function M.tick(R,st)
     for _,e in pairs(st.entities) do
         if hero(R,e) and e.health and e.id then
             local v=roster(R,e)
+            if v.dead and not e.health.dead then
+                if R.fallen[e.template_name]==v then R.fallen[e.template_name]=nil end
+                if e.unit and e.unit.damage_factor==1 then v.applied=1 end
+                v.last=nil
+                local stats=package.loaded["data.balance.balance"]
+                local spec=type(stats)=="table" and stats.heroes and stats.heroes[e.template_name]
+                if spec and e.health.hp_max==spec.hp_max[e.hero.level or 1] then v.bonus=0 end
+            end
+            if e.health.dead and not v.dead then R.fallen[e.template_name]=v end
             if not R.failed.damage then attributes(R,e,v) end
             if e.health.dead and not v.dead then R.pack.trace.event(R,e,"death",v.attacker) end
             v.dead=e.health.dead
@@ -3120,7 +3154,7 @@ function M.assign(R,game,heroes,enemies,states,now)
     local released={}
     if not R.seenMissiles then R.seenMissiles=setmetatable({},{__mode="k"}) end
     local P=package.loaded.path_db
-    local profiles=R.pack.tactics.profiles
+    local profile=R.pack.tactics.profile
     for _,e in pairs(game.store.entities) do
         if e.bullet and e.bullet.target_id and e.bullet.source_id then
             local t=game.store.entities[e.bullet.target_id]
@@ -3136,7 +3170,7 @@ function M.assign(R,game,heroes,enemies,states,now)
     end
     for _,e in ipairs(heroes) do
         local s=states[e]
-        local manual=(game.comfort_orders and game.comfort_orders[e]) or (game.comfort_routes and game.comfort_routes[e])
+        local manual=(s and s.untilManual and now<s.untilManual) or (game.comfort_orders and game.comfort_orders[e]) or (game.comfort_routes and game.comfort_routes[e])
             or ((e.nav_rally.new or e.motion.arrived==false) and not (s and s.automatic))
         if not manual and fit(e) and not e.hero.disabled and not e.health.ignore_damage then free[e]=true end
     end
@@ -3157,7 +3191,7 @@ function M.assign(R,game,heroes,enemies,states,now)
                     local s=states[e]
                     if free[e] and e.melee and not flag(e.vis and e.vis.flags,F_FLYING)
                         and not (s and s.failed==j.f and now<s.retry) then
-                        local p=profiles[e.template_name]
+                        local p=profile(e)
                         local eta=gap(e.pos,j.point)/max(25,tonumber(e.motion.max_speed) or 70)
                         local score=eta+max(0,eta-j.eta)*5+(p.reach and 1.4 or 0)
                             -e.health.hp/e.health.hp_max-(e.health.armor or 0)
@@ -3177,7 +3211,7 @@ function M.assign(R,game,heroes,enemies,states,now)
     local load={}
     for _,e in ipairs(heroes) do
         if free[e] then
-            local p=profiles[e.template_name]
+            local p=profile(e)
             local best,cost=nil,math.huge
             for _,j in ipairs(lanes) do
                 local s=states[e]
@@ -3245,6 +3279,14 @@ local rest={
     hero_rhodes=7.5,
     hero_malik=6.4,
 }
+local guests={
+    hero_stage_05_alleria={base=.6,rest=2.6},
+    hero_stage_22_alleria={base=.8,rest=2.9},
+    hero_stage_24_alleria={base=.8,rest=3.1},
+    hero_stage_18_denas={base=3.8,rest=6.9},
+    hero_stage_15_lord_blackburn={base=3.1,rest=6.1},
+}
+for id,v in pairs(guests) do rates[id],rest[id]=v.base,v.rest end
 local states
 local function flagged(e,flag)
     local f=e.vis and e.vis.flags
@@ -3286,7 +3328,13 @@ local function personal(e,v,now)
     local a,b=skill(skills,"skill_a"),skill(skills,"skill_b")
     local factor=1+v.rank*.065
     local extra=0
-    if name=="hero_zefira" then
+    if guests[name] then
+        if name=="hero_stage_18_denas" then
+            if block then extra=1.5 end
+        elseif name=="hero_stage_15_lord_blackburn" then
+            if close and (group or hp<.6) then extra=1.35 end
+        elseif far and not hurt then extra=group and 1 or .5 end
+    elseif name=="hero_zefira" then
         if close then extra=.9+.26*a end
         if hurt and skill(skills,"skill_b")>0 then extra=extra+.2*b end
     elseif name=="hero_bolin" then
@@ -3342,7 +3390,10 @@ local function base(e,units)
     if hostile(e) then
         -- At most 3.6% over 30 s at typical HP. Bosses get more HP, a lower fraction.
         if M.boss(e) then return max(.6,min(8,h.hp_max*.00055)),true end
-        return max(.03,min(1.2,h.hp_max*.001)),true
+        local mitigation=max(0,min(.95,max(tonumber(h.armor) or 0,tonumber(h.magic_armor) or 0)))
+        local weight=1-.4*mitigation
+        if (e.template_name or ""):find("shaman",1,true) then weight=weight*.55 end
+        return max(.03,min(1.2,h.hp_max*.001*weight)),true
     end
     if e.hero then
         local level=type(e.hero)=="table" and tonumber(e.hero.level) or 1
@@ -3355,6 +3406,13 @@ local function base(e,units)
         local t=source and source.tower
         local r=min(1.8,max(.35,h.hp_max*.008))
         if (h.armor or 0)>=.35 then r=r*1.12 end
+        if t and t.type=="tree" then
+            r=min(3.2,1.35+h.hp_max*.0016)
+        elseif t and t.type=="miners" and soldier.target_id then
+            r=r+.12*min(4,t.level or 1)
+        elseif t and t.type=="wildcat" and not soldier.target_id then
+            r=r+.08*min(4,t.level or 1)
+        end
         local powers=source and source.powers
         if e.reinforcement then
             local name=e.template_name or ""
@@ -3403,6 +3461,65 @@ function M.start(R)
     current=R
     M.strings()
 end
+-- Shared by passive and native healing on one vulnerable enemy. A shaman
+-- cannot give the recipient another budget. No timers depend on wall time.
+function M.limits(e,tier)
+    local hp=e.health.hp_max
+    tier=max(1,min(4,tonumber(tier) or 2))
+    local boss=M.boss(e)
+    local lifetime=boss and (.14+.02*tier) or (.30+.05*tier)
+    local burst=boss and (.06+.01*tier) or (.16+.02*tier)
+    return floor(hp*lifetime+.00001),floor(hp*burst+.00001)
+end
+local function account(R,store,e,s,now,dt,rate)
+    local h=e.health
+    local maximum=h.hp_max
+    local removed=s.incoming or 0
+    s.incoming=nil
+    if not s.maxhp or s.maxhp~=maximum then
+        local total,burst=M.limits(e,store.level_difficulty)
+        local spent=s.spent or 0
+        s.allowance=max(0,total-spent)
+        s.burstLimit=burst
+        s.pool=min(burst,s.pool or burst)
+    end
+    -- Do not interfere with scripted transitions or rescale a changed health pool.
+    if h.ignore_damage or h.invulnerable then return 0 end
+    s.pool=min(s.burstLimit,s.pool+dt*s.burstLimit/8)
+    if s.maxhp==maximum then
+        local expected=max(1,s.hp-removed)
+        local recovered=max(0,h.hp-expected)
+        if recovered>0 then
+            local allowed=min(recovered,floor(s.pool),s.allowance)
+            h.hp=expected+allowed
+            s.allowance=s.allowance-allowed
+            s.pool=s.pool-allowed
+            s.spent=(s.spent or 0)+allowed
+            s.suppressed=now+3
+            s.bank=0
+            if R.trace and now>=(s.nextLog or 0) then
+                R.pack.trace.event(R,e,"enemy-heal",nil,string.format("requested=%d allowed=%d left=%d",recovered,allowed,s.allowance))
+                s.nextLog=now+2
+            end
+        end
+    end
+    if s.allowance<1 or now<(s.suppressed or 0) or s.pool<1 then return 0 end
+    return rate
+end
+-- Limit healing that ran earlier in this same simulation tick before
+-- the engine tests for a lethal hit. Never apply damage or kill a unit here.
+function M.before_damage(R,store)
+    if store~=R.battle or store.paused or not R.recovery then return end
+    for _,hit in ipairs(store.damage_queue or {}) do
+        local e=store.entities[hit.target_id]
+        local s=e and e.enemy and R.recovery[e]
+        if s and live(e) and s.hp and e.health.hp_max==s.maxhp and
+            e.health.hp>s.hp-(s.incoming or 0) and not e.health.ignore_damage and not e.health.invulnerable then
+            account(R,store,e,s,store.tick_ts,0,s.rate)
+            s.hp=e.health.hp
+        end
+    end
+end
 function M.tick(R,store,dt)
     if store.paused or dt<=0 or not store.entities then return end
     local units=store.entities
@@ -3424,6 +3541,7 @@ function M.tick(R,store,dt)
                 s={bank=0,quiet=0}
                 states[e]=s
             end
+            if foe then rate=account(R,store,e,s,store.tick_ts,dt,rate) end
             local loss=s.maxhp==h.hp_max and s.hp-h.hp or 0
             -- A hit observed at the end of a long frame cannot give rest credit
             -- for the time before impact. Some summons have no native hit clock.
@@ -3461,8 +3579,15 @@ function M.tick(R,store,dt)
                 local rested=rounded(rate*multiplier)
                 local amount=s.bank+(rate+extra)*active+(rested-rate)*fast
                 local gain=floor(amount+1e-8)
+                if foe then
+                    gain=min(gain,s.allowance,floor(s.pool),max(0,h.hp_max-h.hp))
+                    s.allowance=s.allowance-gain
+                    s.pool=s.pool-gain
+                    s.spent=(s.spent or 0)+gain
+                    if s.allowance<1 then s.rate=0 end
+                end
                 if gain>0 then h.hp=min(h.hp_max,h.hp+gain) end
-                s.bank=max(0,amount-gain)
+                s.bank=max(0,amount-floor(amount+1e-8))
                 if h.hp>=h.hp_max then s.bank,s.quiet=0,0
                 elseif not foe and s.quiet>=M.rest_delay-1e-8 then s.rate=rounded(rested+extra) end
             end
@@ -3547,6 +3672,15 @@ local profiles={
     hero_princess={style="parry",  low=.37, resume=.67, step=25},
 }
 M.profiles=profiles
+-- Additional, scripted allies use the same commands only when the game exposes a controllable rally.
+M.guests={
+    hero_stage_05_alleria={style="archer",low=.42,resume=.73,min=70,reach=150,step=25,band=.84},
+    hero_stage_22_alleria={style="archer",low=.44,resume=.77,min=70,reach=200,step=35,band=.87},
+    hero_stage_24_alleria={style="archer",low=.44,resume=.77,min=70,reach=200,step=35,band=.87},
+    hero_stage_18_denas={style="shield",low=.27,resume=.56,step=22},
+    hero_stage_15_lord_blackburn={style="cleave",low=.31,resume=.63,step=22},
+}
+function M.profile(e) return profiles[e.template_name] or M.guests[e.template_name] end
 local states
 -- Only undo a value this controller still owns. A slow or a native speed
 -- change applied during the burst takes precedence.
@@ -3585,12 +3719,15 @@ function M.start(R)
     states=setmetatable({}, {__mode="k"})
     R.next_plan,R.tactic_error,R.jobs,R.incoming=0,nil,{},{}
 end
-function M.manual(e,release)
-    if e and e.hero and states then
-        local s=states[e]
-        if s and s.normal then clear_step(e,s) s.R.steps[e]=nil end
-        states[e]={manual=not release,released=release}
-    end
+M.manual_seconds=3.5
+function M.manual(e,cancel,stamp)
+    if not (e and e.hero and states) then return end
+    local old=states[e]
+    if old and old.normal then clear_step(e,old) old.R.steps[e]=nil end
+    local untilTime=old and old.untilManual
+    if not cancel then untilTime=(stamp or 0)+M.manual_seconds end
+    states[e]={untilManual=untilTime}
+    return untilTime
 end
 local function alive(e)
     local h=e and e.health
@@ -4082,14 +4219,15 @@ local function plan(e,p,game,R,enemies,now)
     if not s then s={} states[e]=s end
     s.R,s.e=R,e
     s.reason,s.foe="idle",nil
-    if s.released then s.reason,s.released="auto",nil end
+    if s.untilManual and now<s.untilManual then s.reason="manual" return end
+    s.untilManual=nil
     local function reset()
         s.home=point(rally.center)
         s.last=point(rally.center)
         s.busy=0
         s.automatic,s.victim,s.lock,s.intercept,s.next_hit=nil,nil,nil,nil,nil
         s.stamps,s.reserved,s.regroup={},{},nil
-        s.wait=now+(s.manual and .8 or 0)
+        s.wait=now
         s.manual,s.dive,s.return_at,s.strike,s.healing=nil,nil,nil,nil,nil
     end
     if (game.comfort_orders and game.comfort_orders[e]) or
@@ -4153,6 +4291,13 @@ local function plan(e,p,game,R,enemies,now)
         end
         local approaching=f and gap(s.last,f.pos)<d
         if not abort and not (critical and approaching) then return end
+        if s.transfer and critical and approaching then
+            s.transfer,s.dive,s.healing=nil,nil,true
+            s.home=point(e.pos)
+            s.reason="abort-advance"
+            cancel_approach(e,s,now)
+            return
+        end
         if not f or d>=100 then
             s.dive,s.victim,s.lock=nil,nil,now+3
             if not lethal_at(e,s.home,enemies) and risk(s.home,enemies,nil)<16 and move(e,s,s.home,now) then return end
@@ -4240,15 +4385,22 @@ function M.tick(R,game)
         if alive(e) then
             if type(e.enemy)=="table" and not e.health.ignore_damage and not (e.render and e.render.hidden) then
                 enemies[#enemies+1]=e
-            elseif e.hero and profiles[e.template_name] and e.nav_grid and e.nav_rally
+            elseif type(e.hero)=="table" and M.profile(e) and not e.hero.is_clone and not e.is_clone
+                and not (M.guests[e.template_name] and (e.in_cinematic or not e.ui or not e.ui.can_click))
+                and e.nav_grid and e.nav_rally
                 and e.nav_rally.center and e.motion then
                 heroes[#heroes+1]=e
             end
         elseif e.hero then states[e]=nil end
     end
+    -- Focus is a timed preference. A movement order or explicit Shift route
+    -- already in progress can still finish after its input window expires.
+    for e,order in pairs(game.comfort_orders or {}) do
+        if order.expires and now>=order.expires then game.comfort_orders[e]=nil end
+    end
     R.pack.director.assign(R,game,heroes,enemies,states,now)
     for _,e in ipairs(heroes) do
-        local ok,err=pcall(plan,e,profiles[e.template_name],game,R,enemies,now)
+        local ok,err=pcall(plan,e,M.profile(e),game,R,enemies,now)
         if not ok then
             if R.trace then R.pack.trace.event(R,e,"plan-error") end
             if not states[e].warned then R.log("footwork "..e.template_name.." "..tostring(err)) end

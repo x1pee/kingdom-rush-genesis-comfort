@@ -20,8 +20,8 @@ s=change(s,'        bind_hero_panel(game)\n','        bind_hero_panel(game)\n   
 s=change(s,'    local function draw_panel(self, entity)\n',
          '    local function draw_panel(self, entity)\n        mod.expedition.pack.recovery.draw(g, font, entity, russian)\n')
 s=change(s,'        call_with_field(gui, "c_deselect", keep_selection, gui.c_set_rally, ctx)\n',
-         '        call_with_field(gui, "c_deselect", keep_selection, gui.c_set_rally, ctx)\n        mod.expedition.pack.tactics.manual(unit, false)\n')
-s=s[:s.index('-- Cancel locomotion without disabling')] + '''-- Give the selected hero back to the team planner.
+         '        call_with_field(gui, "c_deselect", keep_selection, gui.c_set_rally, ctx)\n        mod.expedition.pack.tactics.manual(unit, false, game.store.tick_ts)\n')
+s=s[:s.index('-- Cancel locomotion without disabling')] + '''-- Cancel the order without changing the existing manual window.
 local function stop_unit(game, unit)
     game.comfort_orders[unit], game.comfort_routes[unit] = nil, nil
     if not unit.hero or unit.nav_rally.new or (unit.motion and unit.motion.arrived == false) then
@@ -33,7 +33,11 @@ end
 ''' + s[s.index('local function stop_selected(game)'):]
 s=change(s,'or key == "Ы" then','or key == "Ы" or key == "и" or key == "И" then')
 s=change(s,'    game.comfort_orders[unit] = order\n',
-         '    mod.expedition.pack.tactics.manual(unit, false)\n    game.comfort_orders[unit] = order\n')
+         '    order.expires = mod.expedition.pack.tactics.manual(unit, false, game.store.tick_ts)\n    game.comfort_orders[unit] = order\n')
+s=change(s,'    route[#route + 1] = point\n',
+         '    route[#route + 1] = point\n    mod.expedition.pack.tactics.manual(unit, false, game.store.tick_ts)\n')
+s=change(s,'        elseif store.tick_ts >= order.next_check then',
+         '        elseif order.expires and store.tick_ts >= order.expires then\n            game.comfort_orders[unit] = nil\n        elseif store.tick_ts >= order.next_check then')
 build=root/('candidate' if '--candidate' in sys.argv else 'build')
 build.mkdir(exist_ok=True)
 (build/'GenesisComfort.lua').write_text(s,encoding='utf8',newline='\n')

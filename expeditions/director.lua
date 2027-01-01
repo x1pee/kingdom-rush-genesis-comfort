@@ -70,7 +70,7 @@ function M.assign(R,game,heroes,enemies,states,now)
     local released={}
     if not R.seenMissiles then R.seenMissiles=setmetatable({},{__mode="k"}) end
     local P=package.loaded.path_db
-    local profiles=R.pack.tactics.profiles
+    local profile=R.pack.tactics.profile
     for _,e in pairs(game.store.entities) do
         if e.bullet and e.bullet.target_id and e.bullet.source_id then
             local t=game.store.entities[e.bullet.target_id]
@@ -86,7 +86,7 @@ function M.assign(R,game,heroes,enemies,states,now)
     end
     for _,e in ipairs(heroes) do
         local s=states[e]
-        local manual=(game.comfort_orders and game.comfort_orders[e]) or (game.comfort_routes and game.comfort_routes[e])
+        local manual=(s and s.untilManual and now<s.untilManual) or (game.comfort_orders and game.comfort_orders[e]) or (game.comfort_routes and game.comfort_routes[e])
             or ((e.nav_rally.new or e.motion.arrived==false) and not (s and s.automatic))
         if not manual and fit(e) and not e.hero.disabled and not e.health.ignore_damage then free[e]=true end
     end
@@ -107,7 +107,7 @@ function M.assign(R,game,heroes,enemies,states,now)
                     local s=states[e]
                     if free[e] and e.melee and not flag(e.vis and e.vis.flags,F_FLYING)
                         and not (s and s.failed==j.f and now<s.retry) then
-                        local p=profiles[e.template_name]
+                        local p=profile(e)
                         local eta=gap(e.pos,j.point)/max(25,tonumber(e.motion.max_speed) or 70)
                         local score=eta+max(0,eta-j.eta)*5+(p.reach and 1.4 or 0)
                             -e.health.hp/e.health.hp_max-(e.health.armor or 0)
@@ -127,7 +127,7 @@ function M.assign(R,game,heroes,enemies,states,now)
     local load={}
     for _,e in ipairs(heroes) do
         if free[e] then
-            local p=profiles[e.template_name]
+            local p=profile(e)
             local best,cost=nil,math.huge
             for _,j in ipairs(lanes) do
                 local s=states[e]

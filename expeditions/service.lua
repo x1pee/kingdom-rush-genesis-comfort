@@ -4,12 +4,19 @@ local min,max,floor=math.min,math.max,math.floor
 local thresholds={180,480,1000,1900,3300}
 local factors={.8,.90,1,1.08,1.16,1.24}
 local function hero(R,e)
-    return e and not e.enemy and type(e.hero)=="table" and not e.hero.is_clone and not e.is_clone and R.pack.tactics.profiles[e.template_name]
+    return e and not e.enemy and type(e.hero)=="table" and not e.hero.is_clone and not e.is_clone and (R.pack.tactics.profiles[e.template_name] or R.pack.tactics.guests and R.pack.tactics.guests[e.template_name])
 end
 local function roster(R,e)
     local v=R.roster[e]
     if v then return v end
     v={rank=0,xp=0,done=0,taken=0,kills=0,applied=1,bonus=0,report=0}
+    -- A respawn can replace the table. Carry counters only, never the old
+    -- entity's modifiers, HP, animation state or recent attack timestamps.
+    local prior=R.fallen[e.template_name]
+    if prior and prior.dead and not e.health.dead then
+        v.rank,v.xp,v.done,v.taken,v.kills=prior.rank,prior.xp,prior.done,prior.taken,prior.kills
+        R.fallen[e.template_name]=nil
+    end
     R.roster[e]=v
     return v
 end
@@ -58,6 +65,13 @@ local function resolve(R,st,d)
     if amount<=0 then return end
     local now=st.tick_ts
     local trace=R.pack.trace
+    local body=target.enemy and R.recovery and R.recovery[target]
+    if body and not target.health.ignore_damage and not target.health.invulnerable then
+        body.incoming=(body.incoming or 0)+amount
+    end
+    if source and source.bullet and not source.enemy then
+        source=units[source.bullet.source_id] or source
+    end
     if hero(R,target) and source and source.enemy then
         local v=roster(R,target)
         v.taken=v.taken+amount
@@ -95,7 +109,7 @@ end
 function M.start(R,st)
     if R.serviceStore==st then return end
     R.serviceStore=st
-    R.roster={}
+    R.roster,R.fallen={},{}
     R.counted=setmetatable({},{__mode="k"})
     local sim=package.loaded["klove.simulation"]
     local list=sim and sim.systems_on_update
@@ -107,6 +121,14 @@ function M.start(R,st)
                     table.insert(list,i+1,{name="genesis_service",on_update=function(_,dt,ts,store)
                         local ok,err=pcall(M.damage,R,store)
                         if not ok and not R.failed.damage then R.failed.damage=tostring(err) R.log(err) end
+                    end})
+                end
+                if R.pack.recovery and R.pack.recovery.before_damage and
+                    not (list[i-1] and list[i-1].name=="genesis_healing") then
+                    table.insert(list,i,{name="genesis_healing",on_update=function(_,dt,ts,store)
+                        if R.failed.preheal then return end
+                        local ok,err=pcall(R.pack.recovery.before_damage,R,store)
+                        if not ok then R.failed.preheal=tostring(err) R.log(err) end
                     end})
                 end
                 R.observer=true
@@ -121,6 +143,15 @@ function M.tick(R,st)
     for _,e in pairs(st.entities) do
         if hero(R,e) and e.health and e.id then
             local v=roster(R,e)
+            if v.dead and not e.health.dead then
+                if R.fallen[e.template_name]==v then R.fallen[e.template_name]=nil end
+                if e.unit and e.unit.damage_factor==1 then v.applied=1 end
+                v.last=nil
+                local stats=package.loaded["data.balance.balance"]
+                local spec=type(stats)=="table" and stats.heroes and stats.heroes[e.template_name]
+                if spec and e.health.hp_max==spec.hp_max[e.hero.level or 1] then v.bonus=0 end
+            end
+            if e.health.dead and not v.dead then R.fallen[e.template_name]=v end
             if not R.failed.damage then attributes(R,e,v) end
             if e.health.dead and not v.dead then R.pack.trace.event(R,e,"death",v.attacker) end
             v.dead=e.health.dead

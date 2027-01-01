@@ -25,6 +25,14 @@ local rest={
     hero_rhodes=7.5,
     hero_malik=6.4,
 }
+local guests={
+    hero_stage_05_alleria={base=.6,rest=2.6},
+    hero_stage_22_alleria={base=.8,rest=2.9},
+    hero_stage_24_alleria={base=.8,rest=3.1},
+    hero_stage_18_denas={base=3.8,rest=6.9},
+    hero_stage_15_lord_blackburn={base=3.1,rest=6.1},
+}
+for id,v in pairs(guests) do rates[id],rest[id]=v.base,v.rest end
 local states
 local function flagged(e,flag)
     local f=e.vis and e.vis.flags
@@ -66,7 +74,13 @@ local function personal(e,v,now)
     local a,b=skill(skills,"skill_a"),skill(skills,"skill_b")
     local factor=1+v.rank*.065
     local extra=0
-    if name=="hero_zefira" then
+    if guests[name] then
+        if name=="hero_stage_18_denas" then
+            if block then extra=1.5 end
+        elseif name=="hero_stage_15_lord_blackburn" then
+            if close and (group or hp<.6) then extra=1.35 end
+        elseif far and not hurt then extra=group and 1 or .5 end
+    elseif name=="hero_zefira" then
         if close then extra=.9+.26*a end
         if hurt and skill(skills,"skill_b")>0 then extra=extra+.2*b end
     elseif name=="hero_bolin" then
@@ -122,7 +136,10 @@ local function base(e,units)
     if hostile(e) then
         -- At most 3.6% over 30 s at typical HP. Bosses get more HP, a lower fraction.
         if M.boss(e) then return max(.6,min(8,h.hp_max*.00055)),true end
-        return max(.03,min(1.2,h.hp_max*.001)),true
+        local mitigation=max(0,min(.95,max(tonumber(h.armor) or 0,tonumber(h.magic_armor) or 0)))
+        local weight=1-.4*mitigation
+        if (e.template_name or ""):find("shaman",1,true) then weight=weight*.55 end
+        return max(.03,min(1.2,h.hp_max*.001*weight)),true
     end
     if e.hero then
         local level=type(e.hero)=="table" and tonumber(e.hero.level) or 1
@@ -135,6 +152,13 @@ local function base(e,units)
         local t=source and source.tower
         local r=min(1.8,max(.35,h.hp_max*.008))
         if (h.armor or 0)>=.35 then r=r*1.12 end
+        if t and t.type=="tree" then
+            r=min(3.2,1.35+h.hp_max*.0016)
+        elseif t and t.type=="miners" and soldier.target_id then
+            r=r+.12*min(4,t.level or 1)
+        elseif t and t.type=="wildcat" and not soldier.target_id then
+            r=r+.08*min(4,t.level or 1)
+        end
         local powers=source and source.powers
         if e.reinforcement then
             local name=e.template_name or ""
@@ -183,6 +207,65 @@ function M.start(R)
     current=R
     M.strings()
 end
+-- Shared by passive and native healing on one vulnerable enemy. A shaman
+-- cannot give the recipient another budget. No timers depend on wall time.
+function M.limits(e,tier)
+    local hp=e.health.hp_max
+    tier=max(1,min(4,tonumber(tier) or 2))
+    local boss=M.boss(e)
+    local lifetime=boss and (.14+.02*tier) or (.30+.05*tier)
+    local burst=boss and (.06+.01*tier) or (.16+.02*tier)
+    return floor(hp*lifetime+.00001),floor(hp*burst+.00001)
+end
+local function account(R,store,e,s,now,dt,rate)
+    local h=e.health
+    local maximum=h.hp_max
+    local removed=s.incoming or 0
+    s.incoming=nil
+    if not s.maxhp or s.maxhp~=maximum then
+        local total,burst=M.limits(e,store.level_difficulty)
+        local spent=s.spent or 0
+        s.allowance=max(0,total-spent)
+        s.burstLimit=burst
+        s.pool=min(burst,s.pool or burst)
+    end
+    -- Do not interfere with scripted transitions or rescale a changed health pool.
+    if h.ignore_damage or h.invulnerable then return 0 end
+    s.pool=min(s.burstLimit,s.pool+dt*s.burstLimit/8)
+    if s.maxhp==maximum then
+        local expected=max(1,s.hp-removed)
+        local recovered=max(0,h.hp-expected)
+        if recovered>0 then
+            local allowed=min(recovered,floor(s.pool),s.allowance)
+            h.hp=expected+allowed
+            s.allowance=s.allowance-allowed
+            s.pool=s.pool-allowed
+            s.spent=(s.spent or 0)+allowed
+            s.suppressed=now+3
+            s.bank=0
+            if R.trace and now>=(s.nextLog or 0) then
+                R.pack.trace.event(R,e,"enemy-heal",nil,string.format("requested=%d allowed=%d left=%d",recovered,allowed,s.allowance))
+                s.nextLog=now+2
+            end
+        end
+    end
+    if s.allowance<1 or now<(s.suppressed or 0) or s.pool<1 then return 0 end
+    return rate
+end
+-- Limit healing that ran earlier in this same simulation tick before
+-- the engine tests for a lethal hit. Never apply damage or kill a unit here.
+function M.before_damage(R,store)
+    if store~=R.battle or store.paused or not R.recovery then return end
+    for _,hit in ipairs(store.damage_queue or {}) do
+        local e=store.entities[hit.target_id]
+        local s=e and e.enemy and R.recovery[e]
+        if s and live(e) and s.hp and e.health.hp_max==s.maxhp and
+            e.health.hp>s.hp-(s.incoming or 0) and not e.health.ignore_damage and not e.health.invulnerable then
+            account(R,store,e,s,store.tick_ts,0,s.rate)
+            s.hp=e.health.hp
+        end
+    end
+end
 function M.tick(R,store,dt)
     if store.paused or dt<=0 or not store.entities then return end
     local units=store.entities
@@ -204,6 +287,7 @@ function M.tick(R,store,dt)
                 s={bank=0,quiet=0}
                 states[e]=s
             end
+            if foe then rate=account(R,store,e,s,store.tick_ts,dt,rate) end
             local loss=s.maxhp==h.hp_max and s.hp-h.hp or 0
             -- A hit observed at the end of a long frame cannot give rest credit
             -- for the time before impact. Some summons have no native hit clock.
@@ -241,8 +325,15 @@ function M.tick(R,store,dt)
                 local rested=rounded(rate*multiplier)
                 local amount=s.bank+(rate+extra)*active+(rested-rate)*fast
                 local gain=floor(amount+1e-8)
+                if foe then
+                    gain=min(gain,s.allowance,floor(s.pool),max(0,h.hp_max-h.hp))
+                    s.allowance=s.allowance-gain
+                    s.pool=s.pool-gain
+                    s.spent=(s.spent or 0)+gain
+                    if s.allowance<1 then s.rate=0 end
+                end
                 if gain>0 then h.hp=min(h.hp_max,h.hp+gain) end
-                s.bank=max(0,amount-gain)
+                s.bank=max(0,amount-floor(amount+1e-8))
                 if h.hp>=h.hp_max then s.bank,s.quiet=0,0
                 elseif not foe and s.quiet>=M.rest_delay-1e-8 then s.rate=rounded(rested+extra) end
             end

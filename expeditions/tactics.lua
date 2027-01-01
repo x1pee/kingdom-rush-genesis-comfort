@@ -28,6 +28,15 @@ local profiles={
     hero_princess={style="parry",  low=.37, resume=.67, step=25},
 }
 M.profiles=profiles
+-- Additional, scripted allies use the same commands only when the game exposes a controllable rally.
+M.guests={
+    hero_stage_05_alleria={style="archer",low=.42,resume=.73,min=70,reach=150,step=25,band=.84},
+    hero_stage_22_alleria={style="archer",low=.44,resume=.77,min=70,reach=200,step=35,band=.87},
+    hero_stage_24_alleria={style="archer",low=.44,resume=.77,min=70,reach=200,step=35,band=.87},
+    hero_stage_18_denas={style="shield",low=.27,resume=.56,step=22},
+    hero_stage_15_lord_blackburn={style="cleave",low=.31,resume=.63,step=22},
+}
+function M.profile(e) return profiles[e.template_name] or M.guests[e.template_name] end
 local states
 -- Only undo a value this controller still owns. A slow or a native speed
 -- change applied during the burst takes precedence.
@@ -66,12 +75,15 @@ function M.start(R)
     states=setmetatable({}, {__mode="k"})
     R.next_plan,R.tactic_error,R.jobs,R.incoming=0,nil,{},{}
 end
-function M.manual(e,release)
-    if e and e.hero and states then
-        local s=states[e]
-        if s and s.normal then clear_step(e,s) s.R.steps[e]=nil end
-        states[e]={manual=not release,released=release}
-    end
+M.manual_seconds=3.5
+function M.manual(e,cancel,stamp)
+    if not (e and e.hero and states) then return end
+    local old=states[e]
+    if old and old.normal then clear_step(e,old) old.R.steps[e]=nil end
+    local untilTime=old and old.untilManual
+    if not cancel then untilTime=(stamp or 0)+M.manual_seconds end
+    states[e]={untilManual=untilTime}
+    return untilTime
 end
 local function alive(e)
     local h=e and e.health
@@ -563,14 +575,15 @@ local function plan(e,p,game,R,enemies,now)
     if not s then s={} states[e]=s end
     s.R,s.e=R,e
     s.reason,s.foe="idle",nil
-    if s.released then s.reason,s.released="auto",nil end
+    if s.untilManual and now<s.untilManual then s.reason="manual" return end
+    s.untilManual=nil
     local function reset()
         s.home=point(rally.center)
         s.last=point(rally.center)
         s.busy=0
         s.automatic,s.victim,s.lock,s.intercept,s.next_hit=nil,nil,nil,nil,nil
         s.stamps,s.reserved,s.regroup={},{},nil
-        s.wait=now+(s.manual and .8 or 0)
+        s.wait=now
         s.manual,s.dive,s.return_at,s.strike,s.healing=nil,nil,nil,nil,nil
     end
     if (game.comfort_orders and game.comfort_orders[e]) or
@@ -634,6 +647,13 @@ local function plan(e,p,game,R,enemies,now)
         end
         local approaching=f and gap(s.last,f.pos)<d
         if not abort and not (critical and approaching) then return end
+        if s.transfer and critical and approaching then
+            s.transfer,s.dive,s.healing=nil,nil,true
+            s.home=point(e.pos)
+            s.reason="abort-advance"
+            cancel_approach(e,s,now)
+            return
+        end
         if not f or d>=100 then
             s.dive,s.victim,s.lock=nil,nil,now+3
             if not lethal_at(e,s.home,enemies) and risk(s.home,enemies,nil)<16 and move(e,s,s.home,now) then return end
@@ -721,15 +741,22 @@ function M.tick(R,game)
         if alive(e) then
             if type(e.enemy)=="table" and not e.health.ignore_damage and not (e.render and e.render.hidden) then
                 enemies[#enemies+1]=e
-            elseif e.hero and profiles[e.template_name] and e.nav_grid and e.nav_rally
+            elseif type(e.hero)=="table" and M.profile(e) and not e.hero.is_clone and not e.is_clone
+                and not (M.guests[e.template_name] and (e.in_cinematic or not e.ui or not e.ui.can_click))
+                and e.nav_grid and e.nav_rally
                 and e.nav_rally.center and e.motion then
                 heroes[#heroes+1]=e
             end
         elseif e.hero then states[e]=nil end
     end
+    -- Focus is a timed preference. A movement order or explicit Shift route
+    -- already in progress can still finish after its input window expires.
+    for e,order in pairs(game.comfort_orders or {}) do
+        if order.expires and now>=order.expires then game.comfort_orders[e]=nil end
+    end
     R.pack.director.assign(R,game,heroes,enemies,states,now)
     for _,e in ipairs(heroes) do
-        local ok,err=pcall(plan,e,profiles[e.template_name],game,R,enemies,now)
+        local ok,err=pcall(plan,e,M.profile(e),game,R,enemies,now)
         if not ok then
             if R.trace then R.pack.trace.event(R,e,"plan-error") end
             if not states[e].warned then R.log("footwork "..e.template_name.." "..tostring(err)) end
