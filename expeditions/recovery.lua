@@ -69,7 +69,8 @@ local function personal(e,v,now)
     local hp=h.hp/h.hp_max
     local skills=e.hero.skills
     local a,b=skill(skills,"skill_a"),skill(skills,"skill_b")
-    local factor=1+v.rank*.03
+    -- Separate reserve HP from healing progression.
+    local factor=1+(v.sustain or 0)
     local extra=0
     if guests[name] then
         if name=="hero_stage_18_denas" then
@@ -133,7 +134,7 @@ function M.strings()
         end
     end
 end
-local function base(e,units)
+local function base(e,units,roster)
     if not live(e) or e.tower or e.tower_holder or e.barrack then return end
     local h=e.health
     if hostile(e) then
@@ -150,7 +151,13 @@ local function base(e,units)
         local levelIndex=min(9,max(0,level-1))
         if profile then
             local pct=profile[1]+(profile[2]-profile[1])*levelIndex/9
-            return max(.1,rounded(h.hp_max*pct/100))
+            local v=roster and roster[e]
+            local hp=h.hp_max
+            if v and v.rank>0 then
+                local stock=max(1,hp-(v.bonus or 0))
+                hp=stock+(e.template_name=="hero_malik" and floor(stock*.45+.5) or 0)
+            end
+            return max(.1,rounded(hp*pct/100))
         end
         local guest=guests[e.template_name]
         local r=guest and guest.base or (e.ranged and .6 or 1.5)
@@ -281,7 +288,7 @@ function M.tick(R,store,dt)
     local units=store.entities
     for _,e in pairs(units) do
         if e.enemy and R.pressure and R.pressure>0 then R.pack.levels.spawn(R,e) end
-        local rate,foe,perk=base(e,units)
+        local rate,foe,perk=base(e,units,R.roster)
         local regen=type(e.regen)=="table" and e.regen
         if regen and type(regen.health)=="number" and regen.health~=0 then
             local owner=e.aura and e.ignore_base_regen and units[e.aura.source_id]
@@ -317,7 +324,7 @@ function M.tick(R,store,dt)
                 quiet_dt=stamped and min(dt,max(0,now-stamp)) or 0
                 s.quiet,s.wound,s.burst=0,now-quiet_dt,max(0,loss)
             end
-            s.rate=rounded(rate+extra)
+            s.rate=foe and rate or rounded(rate+extra)
             if h.hp>=h.hp_max or foe and h.ignore_damage then
                 s.bank,s.quiet=0,0
             else
@@ -361,11 +368,15 @@ local labels={}
 function M.draw(g,font,e,ru)
     local rate=M.rate(e)
     if not rate or not font then return end
-    local key=ru and rate or -rate
+    local key=(ru and 1 or -1)*(floor(rate*100+.5)+1)
     local text=labels[key]
     if not text then
         local n=floor(rate*10+.5)
         text="+"..floor(n/10)..(ru and "," or ".")..(n%10)
+        if rate>0 and rate<1 and math.abs(rate-rounded(rate))>.0001 then
+            text=string.format("+%.2f",rate)
+            if ru then text=text:gsub("%.",",") end
+        end
         labels[key]=text
     end
     local w,h=font:getWidth(text),font:getHeight()

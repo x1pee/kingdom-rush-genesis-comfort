@@ -70,6 +70,7 @@ local function accelerate(e,s,p,now,len)
     s.R.steps[e]=s
 end
 function M.start(R)
+    M.lane=R.pack.lane
     for e,s in pairs(R.steps or {}) do clear_step(e,s) end
     R.steps={}
     states=setmetatable({}, {__mode="k"})
@@ -218,7 +219,9 @@ local function path(e,from,p,transfer)
     local grid=require("grid_db")
     local mask=e.nav_grid.valid_terrains or TERRAIN_LAND
     if not traversable(grid,mask,p) then return end
-    local route=grid:find_waypoints(from,e.nav_rally.center,p,mask)
+    local route
+    if M.lane then route=M.lane.route(e,from,p,transfer)
+    else route=grid:find_waypoints(from,e.nav_rally.center,p,mask) end
     if not route or #route==0 then return end
     local len,prev=0,from
     for _,node in ipairs(route) do
@@ -308,7 +311,7 @@ local function back(e,s,f,enemies,now,dest,limit,emergency)
     local grid,tries=require("grid_db"),0
     for _,candidate in ipairs(options) do
         -- Off-road cells must not consume the pathfinding budget.
-        if traversable(grid,e.nav_grid.valid_terrains,candidate.p) then
+        if traversable(grid,e.nav_grid.valid_terrains,candidate.p) and (not M.lane or M.lane.valid(e,candidate.p)) then
             if move(e,s,candidate.p,now) then return true end
             tries=tries+1
             if tries>=9 then break end
@@ -337,7 +340,7 @@ local function back(e,s,f,enemies,now,dest,limit,emergency)
                 local c,b=math.cos(theta),math.sin(theta)
                 local q=V.v(e.pos.x+(dx*c-dy*b)*len,e.pos.y+.7*(dy*c+dx*b)*len)
                 if gap(q,f.pos)>d+7 and gap(q,f.pos)<=limit and gap(q,s.home)<=215
-                    and risk(q,enemies,f)<=present+4 and traversable(grid,e.nav_grid.valid_terrains,q) then
+                    and risk(q,enemies,f)<=present+4 and traversable(grid,e.nav_grid.valid_terrains,q) and (not M.lane or M.lane.valid(e,q)) then
                     if move(e,s,q,now) then return true end
                     budget=budget-1
                     if budget==0 then s.wait=now+.3 return false end
@@ -571,6 +574,10 @@ end
 
 local function plan(e,p,game,R,enemies,now)
     local rally=e.nav_rally
+    local shot=basic(e.ranged and e.ranged.attacks)
+    if p.reach and shot and shot.max_range and shot.max_range>0 and p.reach~=shot.max_range then
+        p=setmetatable({reach=shot.max_range},{__index=p})
+    end
     local s=states[e]
     if not s then s={} states[e]=s end
     s.R,s.e=R,e
@@ -598,7 +605,35 @@ local function plan(e,p,game,R,enemies,now)
     recover_frames(e,s,R,now)
     if s.strike and now-s.strike>.65 then s.strike=nil end
     if stunned(e) or e.health.ignore_damage or e.hero.disabled then s.reason="disabled" return end
-    if now<s.busy or casting(e,now,s) then s.reason="windup" return end
+    local hpRatio=e.health.hp/e.health.hp_max
+    local pressed=p.reach and hpRatio<.53 and e.soldier and e.soldier.target_id
+    if M.lane and not M.lane.valid(e,e.pos) and not e.in_cinematic and not rally.new
+        and (e.motion.arrived~=false or pressed) and now>=(s.checkEdge or 0) then
+        s.checkEdge=now+.35
+        local dest=M.lane.exit(e,enemies)
+        if dest and move(e,s,dest,now,{dest}) then
+            s.home,s.reason=point(dest),"road-return"
+            return
+        end
+    end
+    local job=R.jobs[e]
+    if R.pack.strike and not (job and job.guard) and not rally.new and e.motion.arrived~=false
+        and not e.in_cinematic then
+        local threat,radius,remaining=R.pack.strike.danger(R,e,now)
+        if threat and not (s.dodgeUntil and now<s.dodgeUntil)
+            and (p.reach or hpRatio<p.resume or not (p.style=="shield" or p.style=="guard")) then
+            local dest=math.max(radius+12,p.reach and p.min+12 or 0)
+            if back(e,s,threat,enemies,now,dest,math.max(dest+42,120),true) then
+                s.reason,s.foe,s.dodgeUntil="sidestep",threat,now+remaining+.12
+                s.dive,s.strike=nil,nil
+                if not p.reach then s.return_at=s.dodgeUntil end
+                return
+            end
+        end
+    end
+    local archer,dist,outer,pressure,focused=R.pack.director.exposed(e,R,now)
+    local crossfire=p.reach and (pressure>=3 or pressure>=2 and focused and hpRatio<.65)
+    if not pressed and not crossfire and (now<s.busy or casting(e,now,s)) then s.reason="windup" return end
     local walking=rally.new or (e.motion.arrived==false and not (e.soldier and e.soldier.target_id))
     if walking and not s.automatic then s.reason="player-move" return end
     if not walking then s.automatic,s.transfer=nil,nil end
@@ -625,7 +660,7 @@ local function plan(e,p,game,R,enemies,now)
     end
     s.foe=f
     s.reason=f and "engage" or "idle"
-    local archer,dist,outer,shooters,marked=R.pack.director.exposed(e,R,now)
+    local shooters,marked=pressure,focused
     local hp=e.health.hp/e.health.hp_max
     local body=R.recovery[e]
     local burst=body and body.wound and now-body.wound<1.2 and body.burst/e.health.hp_max or 0
@@ -635,7 +670,7 @@ local function plan(e,p,game,R,enemies,now)
     -- another retreat in progress, or a skill whose windup is still active.
     local abort=s.dive and (not f or f~=s.victim or pack>1 or stunned(f)
         or now>=s.dive or hp<.56 or lethal or lethal_at(e,s.last,enemies))
-    local critical=lethal or hp<=p.low or (burst>.11 and hp<min(.65,p.low+burst)) or (near>=3 and hp<p.low+.14)
+    local critical=pressed or crossfire or lethal or hp<=p.low or (burst>.11 and hp<min(.65,p.low+burst)) or (near>=3 and hp<p.low+.14)
     -- A wall cannot wait for an entire wave to heal. Rejoin after one
     -- short disengagement when neither end of the route is a lethal zone.
     local rallyWall=e.template_name=="hero_malik" and (f or j) and not lethal
@@ -687,14 +722,15 @@ local function plan(e,p,game,R,enemies,now)
                 return
             end
         elseif (p.reach or s.healing or not blocked) and (dangerous or released) and now>=(s.peel or 0) then
-            local want=outer+13
+            local want=outer+(shooters>=3 and 58 or shooters==2 and 36 or 13)
             if not dangerous then
                 local budget=(s.next_hit-now-.1)*(e.motion.max_speed or 65)
                 want=min(want,dist+max(0,budget),p.reach-3)
             end
             if want>=dist+7 and back(e,s,archer,enemies,now,want,want+8,true) then
                 s.reason,s.foe,s.strike,s.peel="evade-volley",archer,nil,now+.45
-                s.evaded=now+min(1.25,max(.55,(s.next_hit or now+1)-now))
+                s.evaded=now+(shooters>=3 and 2.2 or min(1.25,max(.55,(s.next_hit or now+1)-now)))
+                if shooters>=3 then s.home=point(s.last) end
                 return
             end
         end
@@ -703,8 +739,10 @@ local function plan(e,p,game,R,enemies,now)
         s.reason="recover"
         local safe=p.reach and max(118,p.reach*.86) or 113
         if f and d<safe then
-            if not back(e,s,f,enemies,now,safe+18,260,true) and walking then
-                cancel_approach(e,s,now)
+            if not back(e,s,f,enemies,now,safe+18,260,true) then
+                if walking then cancel_approach(e,s,now) end
+                s.reason="escape-blocked"
+                s.home=point(e.pos)
             end
         elseif f and not p.reach and d<150 and gap(e.pos,s.home)>60 then
             -- Hold the recovery position until the higher re-entry threshold.
@@ -718,8 +756,9 @@ local function plan(e,p,game,R,enemies,now)
         return
     end
     if not f then s.home=point(e.pos) s.dive,s.return_at=nil,nil return end
-    if s.evaded and now<s.evaded and d>(p.reach or 52) then s.reason="wait-volley" return end
-    if p.style=="gunner" and d>=200 and d<=300 and cast_window(e,s,now,pack,d,enemies) then return end
+
+    if p.style=="gunner" and d>=(p.reach or 200) and d<=360 and cast_window(e,s,now,pack,d,enemies) then return end
+    if s.evaded and now<s.evaded and not (j and j.urgent) and d>(p.reach or 52) then return end
     if j and not s.dive and not s.return_at and not alive(blocked) and
         (d>(p.reach or 60) or j.urgent and gap(e.pos,j.f.pos)>(p.reach or 75) and not j.cover) then
         s.reason,s.foe=j.cover and "support" or "rotate",j.f

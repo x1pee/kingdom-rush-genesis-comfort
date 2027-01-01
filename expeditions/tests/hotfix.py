@@ -62,7 +62,7 @@ local mod=(function()
 checks = r"""
 end)()
 local R=mod.expedition
-assert(R.version=="0.9.2" and not R.frontier and not R.mission)
+assert(R.version=="0.9.3" and not R.frontier and not R.mission)
 local M=R.pack.recovery
 mod:init()
 mod:init()
@@ -176,7 +176,8 @@ local calls={}
 local font={getWidth=function()return 102 end,getHeight=function()return 40 end}
 local g={setFont=function(f)assert(f==font)end,setColor=function()end,
  print=function(text,px,py,angle,k)
-   assert(px>=128 and px+102*k<=162 and py>=35.5 and py+k*40<=54.7)
+   if px<175 then assert(px>=128 and px+102*k<=162 and py>=35.5 and py+k*40<=54.7)
+   else assert(px>=273 and px+102*k<=383 and py>=6 and py+k*40<=51) end
    calls[#calls+1]=text
  end}
 M.draw(g,font,b,true)
@@ -195,15 +196,27 @@ gui.selected_entity=b
 love.graphics=setmetatable(g,{__index=function()return function()end end})
 up(stage,"bind_hero_panel")(game)
 bar:_draw_children()
-assert(draws==1 and #calls==15 and calls[15]=="+0,4" and gui.comfort_panel_hit)
+assert(draws==1 and #calls==30 and calls[15]=="+0,4" and gui.comfort_panel_hit)
 gui.selected_entity=nil
 bar:_draw_children()
-assert(draws==2 and #calls==15)
+assert(draws==2 and #calls==30)
 gui.selected_entity=b
 gui.gui_hud_hidden=true
 bar:_draw_children()
-assert(draws==3 and #calls==15)
+assert(draws==3 and #calls==30)
 gui.gui_hud_hidden=false
+for _,role in ipairs({"enemy","soldier","summon","reinforcement"}) do
+ local u={health={hp=19,hp_max=30,armor=.21,magic_armor=.37},melee={attacks={{cooldown=2}}}}
+ u[role]={}
+ gui.selected_entity=u
+ s.entities={u} advance(1,30)
+ local n=#calls
+ bar:_draw_children()
+ assert(not bar._readoutError and #calls==n+20,role)
+ assert(calls[n+5]==(role=="enemy" and "+0,03" or "+0,4"),calls[n+5])
+ assert(calls[n+10]=="21%" and calls[n+15]=="37%" and calls[n+20]=="0,50/с",role)
+end
+gui.selected_entity=nil
 -- Validate actual label contents as recovery changes, including the longest
 -- rate in both locales. A hit at the frame boundary must clear the rest bonus.
 for _,fps in ipairs({30,60,144,200}) do
@@ -240,5 +253,5 @@ exact,fail=false,true video()
 assert(width==3440 and x==0 and flags.borderless and flags.vsync)
 return "OK - 15 heroes x 2 levels, combat/idle/movement, pause, fractional HP, cap, death, restart, allies, HUD and borderless startup"
 """
-checks = checks.replace('local total=0', "do\n" + (root / "tests/tactics.lua").read_text("utf8") + "\nend\ns=battle()\nlocal total=0")
+checks = checks.replace('local total=0', "do\n" + (root / "tests/tactics.lua").read_text("utf8") + "\n" + (root / "tests/all_units.lua").read_text("utf8") + "\nend\ns=battle()\nlocal total=0")
 print(run(game, setup + build + checks, [("balance", "kr6/data/balance/balance.lua"),("locale","all/i18n.lua"),("russian","_assets/kr6-desktop/strings/ru.lua")]))

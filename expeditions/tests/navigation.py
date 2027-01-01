@@ -47,6 +47,7 @@ setup += "".join('fs["'+n+'"]='+k+'\n' for k,n in grids)
 setup += "local AI=(function()\n"+(root/"tactics.lua").read_text("utf8")+"\nend)()\n"
 setup += "local heal=(function()\n"+(root/"recovery.lua").read_text("utf8")+"\nend)()\n"
 setup += "local director=(function()\n"+(root/"director.lua").read_text("utf8")+"\nend)()\n"
+setup += "local lane=(function()\n"+(root/"lane.lua").read_text("utf8")+"\nend)()\n"
 checks=r"""
 local count,levels,valid=0,0,0
 local data=balance()
@@ -136,6 +137,84 @@ assert(steps==24 and gates==24,"exit guard regression")
 print("Exit intercept routes",steps,gates)
 assert(missing==0 and groups==360 and valid==2880)
 assert(count==valid, "Emergency retreat regression on the fixed 24-map fixture")
+-- Validate legal retreat decisions starting ON a road, including every leg.
+local checked,moved,stayed,offroad=0,0,0,0
+for i=1,24 do
+ local map=string.format("level%02d",i)
+ G:load(map)
+ P:load(map,{left=-170,right=1194,bottom=0,top=768})
+ local samples={}
+ local probe={nav_grid={valid_terrains=1}}
+ if i==7 then
+    local h={template_name="hero_zefira",hero={},soldier={target_id=2},id=1,nav_grid={valid_terrains=1,waypoints={}},
+        pos=v(251,590),nav_rally={center=v(238,554),pos=v(238,554)},health={hp=71,hp_max=241},motion={arrived=true}}
+    local f={id=2,pos=v(210,590),enemy={},health={hp=300,hp_max=300}}
+    assert(not lane.valid(h,h.pos) and not lane.valid(h,h.nav_rally.pos))
+    local R={pack={lane=lane,recovery=heal,director=director,tactics=AI},log=print}
+    local game={game_gui={},store={entities={h,f},tick_ts=541.04}}
+    heal.start(R) AI.start(R) AI.tick(R,game)
+    assert(not R.tactic_error and h.nav_rally.new and lane.valid(h,h.nav_rally.pos),"Zefira stuck in NOWALK")
+    local target=h.nav_rally.pos
+    assert((target.x-210)^2+((target.y-590)/.7)^2>41^2,"moving closer to attacker")
+    local bad=v(497,76)
+    local ok=v(193,551)
+    assert(not lane.valid(h,bad) and lane.valid(h,ok))
+    local ally={soldier={},health={hp=90},pos=ok,nav_grid={valid_terrains=1},motion={arrived=true},
+        nav_rally={center=ok,pos=bad,new=true}}
+    local g={selected_entity=ally,q_can_set_re_rally=function()return true end,
+        q_can_set_hero_rally=function()return true end,s2g=function(_,p)return p.x,p.y end}
+    lane.bind(g)
+    assert(not g.q_can_set_re_rally(bad) and not g.q_can_set_hero_rally(bad))
+    local point=v(193,557)
+    assert(g.q_can_set_re_rally(point) and point.cached_waypoints)
+    lane.squads({},{entities={ally},tick_ts=1})
+    assert(lane.valid(ally,ally.nav_rally.pos),"off-road rally for soldier")
+ end
+ for _,sp in ipairs(P.paths) do
+    for _,p in ipairs(sp[1]) do
+        if p.x>70 and p.x<970 and p.y>=80 and p.y<700 and lane.valid(probe,p) then samples[#samples+1]=p end
+    end
+ end
+ assert(#samples>=8,map)
+ local bad=false
+ for x=100,920,20 do
+    local q=v(x,350)
+    if G:cell_type(q.x,q.y)==1 and not lane.valid(probe,q) then
+        assert(not lane.route(probe,samples[1],q,true))
+        bad=true break
+    end
+ end
+ if bad then offroad=offroad+1 end
+ for _,hero in ipairs(roster) do
+    local ok=0
+    for j=1,8 do
+        local u=samples[1+math.floor((j-.5)*#samples/8)]
+        local h={template_name=hero,hero={},id=1,nav_grid={valid_terrains=1,waypoints={}},
+            pos=u,nav_rally={center=u,pos=u},health={hp=28,hp_max=200},motion={arrived=true}}
+        local f={id=2,pos=v(u.x+(j%2==0 and 30 or -30),u.y),enemy={},health={hp=50,hp_max=50}}
+        local R={pack={lane=lane,recovery=heal,director=director,tactics=AI},log=print}
+        local game={game_gui={},store={entities={h,f},tick_ts=1}}
+        heal.start(R) AI.start(R) AI.tick(R,game)
+        assert(not R.tactic_error,R.tactic_error)
+        checked=checked+1
+        if h.nav_rally.new then
+            local prev=u
+            for _,p in ipairs(h.nav_grid.waypoints) do
+                assert(lane.valid(h,p) and lane.clear(h,prev,p),map)
+                prev=p
+            end
+            assert(lane.valid(h,h.nav_rally.pos) and lane.clear(h,prev,h.nav_rally.pos))
+            ok=ok+1 moved=moved+1
+        else
+            stayed=stayed+1
+            assert(#h.nav_grid.waypoints==0)
+        end
+    end
+    assert(ok>=4,"no safe road dodges "..hero.." "..map.." "..ok)
+ end
+end
+assert(checked==2880 and offroad>=20 and moved>=2600)
+print("Road-only checks, moved, held, grass rejected on maps",checked,moved,stayed,offroad)
 local n,tiers=0,0
 for name,family in pairs(data.enemies) do
  for id,obj in pairs(family.hp and {[name]=family} or family) do

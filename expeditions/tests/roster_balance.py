@@ -17,14 +17,14 @@ package.loaded["data.balance.balance"]=stats
 package.loaded["klua.vector"]={v=function(x,y)return {x=x,y=y}end}
 local R={pack={trace={event=function()end}},failed={},log=print}
 """
-for module in ("service","recovery","tactics"):
+for module in ("service","recovery","tactics","panel"):
     setup+="R.pack."+module+"=(function()\n"+(root/(module+".lua")).read_text("utf8")+"\nend)()\n"
 
 checks=r"""
 local M,V,A=R.pack.recovery,R.pack.service,R.pack.tactics
-local report={"Категория;Профиль;Сложность или уровень;ОЗ;Базовые ОЗ/с;После 5 с;Лимит лечения за жизнь;Макс. секунд среди 4 сценариев;Ранг;Базовый % ОЗ/с;После отдыха % ОЗ/с;Множитель урона;Возрождение, с"}
+local report={"Категория;Профиль;Сложность или уровень;ОЗ;Базовые ОЗ/с;После 5 с;Лимит лечения за жизнь;Макс. секунд среди 4 сценариев;Ранг;Базовый % ОЗ/с;После отдыха % ОЗ/с;Множитель урона;Возрождение, с;Бонус скорости %;Бонус дальности %;Снижение перезарядки %;Бонус регена %"}
 local seq={}
-local function add(kind,key,level,hp,rate,rest,budget,time,rank,damage,revive)
+local function add(kind,key,level,hp,rate,rest,budget,time,rank,damage,revive,v)
     local id=seq[key]
     if not id then
         seq[kind]=(seq[kind] or 0)+1
@@ -33,7 +33,7 @@ local function add(kind,key,level,hp,rate,rest,budget,time,rank,damage,revive)
     end
     report[#report+1]=table.concat({kind,id,level,hp,rate,rest,budget or "-",time or "-",rank or "-",
         string.format("%.4f",100*rate/hp),type(rest)=="number" and string.format("%.4f",100*rest/hp) or "-",
-        damage or "-",revive or "-"},";"):gsub("%.",",")
+        damage or "-",revive or "-",v and v.haste*100 or "-",v and v.reach*100 or "-",v and v.hasteSkill*100 or "-",v and v.sustain*100 or "-"},";"):gsub("%.",",")
 end
 local function sorted(t)
     local keys={} for k in pairs(t) do keys[#keys+1]=k end
@@ -51,7 +51,19 @@ local function advance(st,dt)
 end
 local units,hosts,tiers,fights,variants,ranks=0,0,0,0,0,0
 local worst=0
-local function friendly(path,name,level,hp,role)
+local function readout(e,spec)
+    local data=spec and (spec.ranged_attack or spec.basic_ranged or spec.basic_attack or spec.melee_attack or spec.basic_melee)
+    local cd=type(data)=="table" and data.cooldown
+    if type(cd)=="table" then cd=cd[1] end
+    if type(cd)=="number" and cd>0 then
+        e.melee={attacks={{cooldown=cd}}}
+    end
+    local actual=R.pack.panel.data(R,e)
+    assert(actual.heal==M.rate(e),"incorrect HP/s")
+    if e.melee then assert(actual.speed==1/cd) end
+    assert(actual.armor==(e.health.armor or 0) and actual.magic==(e.health.magic_armor or 0))
+end
+local function friendly(path,name,level,hp,role,spec)
     local e={id=1,template_name=name,health={hp=1,hp_max=hp},soldier={},unit={}}
     if role=="hero" then
         e.hero={level=level,skills={}} e.unit.damage_factor=1
@@ -66,6 +78,7 @@ local function friendly(path,name,level,hp,role)
     end
     V.tick(R,st)
     advance(st,.01)
+    readout(e,spec)
     local r=assert(M.rate(e),path)
     advance(st,5)
     local rest=M.rate(e)
@@ -75,14 +88,14 @@ local function friendly(path,name,level,hp,role)
         local v=R.roster[e]
         local wall=name=="hero_malik"
         local prevHP,prevDMG=0,0
-        local factors={.8,.90,1,1.08,1.16,1.24}
+        local cap=({hero_bolin={90,55},hero_illiana={67,43},hero_zefira={74,40},hero_myriath={69,47},hero_osnir={52,45},hero_ashbite={65,42},hero_drakkan={55,49},hero_faustus={59,36},hero_gerald={82,31},hero_rhodes={70,34},hero_malik={80,45},hero_connor={54,51},hero_oni={52,56},hero_ignus={59,45},hero_princess={64,42}})[name] or {56,35}
         for rank=0,5 do
             v.rank=rank V.tick(R,st)
-            local target=math.floor(hp*(wall and (1.45+.10*rank) or 1+.025*rank)+.50000001)
+            local target=math.floor(hp*(1+(wall and .45 or 0)+cap[1]/100)+.50000001)
             local actual=e.health.hp_max
             local damage=e.unit.damage_factor
-            assert(actual==target and actual>=prevHP and damage>prevDMG,path)
-            assert(math.abs(damage-factors[rank+1]*(wall and .75 or 1))<.00001,path)
+            assert(actual<=target and (rank~=5 or actual==target) and actual>prevHP and damage>prevDMG,path)
+            if rank==5 then assert(math.abs(damage-(1+cap[2]/100)*(wall and .75 or 1))<.00001,path) end
             if wall then assert(e.health.dead_lifetime==14-rank,path) end
             e.health.hp=1
             M.start(R)
@@ -91,7 +104,7 @@ local function friendly(path,name,level,hp,role)
             advance(st,5)
             local rested=M.rate(e)
             assert(normal>=r and rested>=normal and e.health.hp<=actual,path)
-            add("Герой",path,level,actual,normal,rested,nil,nil,rank,damage,e.health.dead_lifetime)
+            add("Герой",path,level,actual,normal,rested,nil,nil,rank,damage,e.health.dead_lifetime,v)
             prevHP,prevDMG=actual,damage
             ranks=ranks+1
         end
@@ -101,7 +114,7 @@ local function friendly(path,name,level,hp,role)
         units=units+1
     end
 end
-local function enemy(key,hp,tier,armor,magic)
+local function enemy(key,hp,tier,armor,magic,spec)
     local sh=stats.enemies.orcs.orc_shaman.heal
     local heal=sh.heal_per_second_max[tier]*sh.duration
     local hit=math.max(1,math.ceil(hp*.015))
@@ -110,6 +123,7 @@ local function enemy(key,hp,tier,armor,magic)
         local e={id=1,enemy={},template_name=key,health={hp=hp,hp_max=hp,armor=armor,magic_armor=magic}}
         local st=world(e,tier)
         advance(st,.01)
+        readout(e,spec)
         rate=M.rate(e)
         budget=M.limits(e,tier)
         local limit=math.ceil((hp+budget)/hit)+1
@@ -145,7 +159,7 @@ for _,family in ipairs(sorted(stats.enemies)) do
         local spec=group[name]
         if type(spec)=="table" and spec.hp then
             hosts=hosts+1
-            for i=1,4 do enemy(name,at(spec.hp,i),i,at(spec.armor,i),at(spec.magic_armor,i)) end
+            for i=1,4 do enemy(name,at(spec.hp,i),i,at(spec.armor,i),at(spec.magic_armor,i),spec) end
         end
     end
 end
@@ -162,14 +176,14 @@ local function scan(p,t)
     if val then
         local name=p:match("^heroes%.(hero_%w+)$") or guests[p]
         if p:find("%.boss") or p:find("%.enemy$") or p:find("%.tutorial_bandit$") then
-            for i=1,4 do enemy(p,at(val,i),i,at(t.armor,i),at(t.magic_armor,i)) end
+            for i=1,4 do enemy(p,at(val,i),i,at(t.armor,i),at(t.magic_armor,i),t) end
             hosts=hosts+1
         else
             local unit=p:match("reinforcements%.(.+)")
             local kind=unit and (unit=="soldier" and "soldier_reinforcement_base" or "soldier_reinforcement_special")
                 or (p:match("knight_patrol") and "soldier_knight_patrol") or "ally"
             for i=1,type(val)=="table" and #val or 1 do
-                friendly(p,name or kind,i,at(val,i),name and "hero" or "ally")
+                friendly(p,name or kind,i,at(val,i),name and "hero" or "ally",t)
             end
         end
     end

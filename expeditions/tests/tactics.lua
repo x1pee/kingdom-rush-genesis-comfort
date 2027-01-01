@@ -413,6 +413,17 @@ for id,p in pairs(AI.profiles) do
  step(.12)
  check(a.nav_rally.new and a.nav_rally.pos.x>460 and gap(a.nav_rally.pos,f.pos)>150,id.." crossfire")
 end
+-- A short step was not enough against the next volley from a group.
+a,f=stage_pair("hero_zefira",260)
+a.health.hp=63
+for i=2,7 do
+ local u=archer(260+i,i)
+ u.ranged.attacks[1].max_range=210
+ u.ranged.attacks[1].target_id=1
+ s.entities[i]=u
+end
+step(.11)
+check(a.nav_rally.new and gap(a.pos,a.nav_rally.pos)>=48,"six-archer volley escape")
 a,f=stage_pair("hero_bolin",695)
 s.entities[3]=enemy(713) s.entities[4]=enemy(701)
 local bomb=stats.heroes.hero_bolin.skill_a
@@ -436,6 +447,7 @@ for name in pairs(AI.profiles) do
  a.unit.damage_factor=1.5
  a.health.hp=math.floor(a.health.hp_max*.45)
  a.soldier.target_id=2
+ local cap=({hero_bolin={90,55},hero_illiana={67,43},hero_zefira={74,40},hero_myriath={69,47},hero_osnir={52,45},hero_ashbite={65,42},hero_drakkan={55,49},hero_faustus={59,36},hero_gerald={82,31},hero_rhodes={70,34},hero_malik={80,45},hero_connor={54,51},hero_oni={52,56},hero_ignus={59,45},hero_princess={64,42}})[name]
  local weight=name=="hero_malik" and .75 or 1
  local base=M.rate(a)
  step(.1)
@@ -454,7 +466,7 @@ for name in pairs(AI.profiles) do
  local hp=a.health.hp_max
  for i=1,12 do apply(a,f,330) end
  step(.18)
- check(R.roster[a].rank==5 and a.health.hp_max>hp and math.abs(a.unit.damage_factor-1.86*weight)<.00001,"rank progression")
+ check(R.roster[a].rank==5 and a.health.hp_max>hp and math.abs(a.unit.damage_factor-1.5*(1+cap[2]/100)*weight)<.00001,"rank progression")
  local full=a.health.hp_max
  step(.25) check(a.health.hp_max==full,"no stacking")
  a.health.dead=true step(.11) a.health.dead=false step(.11)
@@ -571,16 +583,16 @@ do
  assert(tank.health.hp==145 and tank.health.hp_max==290 and tank.health.dead_lifetime==14)
  assert(math.abs(tank.unit.damage_factor-.60)<.00001 and M.rate(tank)==.3)
  v.rank=5 step(.1)
- assert(tank.health.hp_max==390 and tank.health.dead_lifetime==9)
- assert(math.abs(tank.unit.damage_factor-.93)<.00001)
+ assert(tank.health.hp_max==450 and tank.health.dead_lifetime==9)
+ assert(math.abs(tank.unit.damage_factor-1.0875)<.00001)
  tank.hero.level=10 tank.health.hp_max=470 tank.health.hp=470
  step(.1) step(.1)
- assert(tank.health.hp_max==917 and tank.health.hp==917,"native level reset")
+ assert(tank.health.hp_max==1058 and tank.health.hp==1058,"native level reset")
  tank.health.dead=true tank.health.hp=0 step(.1)
  tank.health.dead=false tank.health.hp=470 tank.health.hp_max=470
  tank.health.dead_lifetime=30 tank.unit.damage_factor=1 step(.1) step(.1)
  assert(v.deaths==1 and (v.healed or 0)==0,"a reserve or revive is not regeneration")
- assert(tank.health.hp_max==917 and tank.health.dead_lifetime==9 and math.abs(tank.unit.damage_factor-.93)<.00001)
+ assert(tank.health.hp_max==1058 and tank.health.dead_lifetime==9 and math.abs(tank.unit.damage_factor-1.0875)<.00001)
  tank.health.dead_lifetime=6 step(.1)
  assert(tank.health.dead_lifetime==6,"faster native revive")
  local fighter,enemy=stage_pair("hero_connor",491)
@@ -626,7 +638,7 @@ local revived=actor("hero_gerald")
 revived.unit.damage_factor=1
 s.entities[1]=revived
 step(.12)
-check(R.roster[revived].rank==1 and revived.unit.damage_factor==.9,"replacement entity lost veteran rank")
+check(R.roster[revived].rank==1 and math.abs(revived.unit.damage_factor-.9734)<.00001,"replacement entity lost veteran rank")
 local clone=actor("hero_gerald")
 clone.id=3 clone.is_clone=true clone.unit.damage_factor=1
 s.entities[3]=clone step(.1)
@@ -732,7 +744,7 @@ do
         R.pack.service.damage(R,s)
     end
     step(.15)
-    assert(R.roster[h].rank==5 and M.rate(h)>rate and h.unit.damage_factor==1.24,"guest progression")
+    assert(R.roster[h].rank==5 and M.rate(h)>rate and math.abs(h.unit.damage_factor-1.35)<.00001,"guest progression")
     count=count+1
  end
  assert(count==5)
