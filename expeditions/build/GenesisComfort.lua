@@ -1527,7 +1527,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.8.0"}
+local R={pack={},failed={},version="0.8.1"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -2924,18 +2924,32 @@ function M.tick(R,store,dt)
                 states[e]=s
             end
             local loss=s.maxhp==h.hp_max and s.hp-h.hp or 0
-            local hit=loss>0 or (s.hp and type(stamp)=="number" and stamp>0 and stamp~=s.stamp and stamp<=store.tick_ts)
+            -- A hit observed at the end of a long frame cannot give rest credit
+            -- for the time before impact. Some summons have no native hit clock.
+            local now=store.tick_ts
+            local stamped=type(stamp)=="number" and stamp>0 and stamp~=s.stamp
+                and stamp<=now and stamp>=now-dt-1e-7
+            local hit=loss>0 or stamped
+            local quiet_dt=dt
             if hit then
-                s.quiet,s.wound,s.burst=0,store.tick_ts,max(0,loss)
+                quiet_dt=stamped and min(dt,max(0,now-stamp)) or 0
+                s.quiet,s.wound,s.burst=0,now-quiet_dt,max(0,loss)
             end
             s.rate=rate
             if h.hp>=h.hp_max or foe and h.ignore_damage then
                 s.bank,s.quiet=0,0
             else
                 -- Split a frame at the threshold so 30 and 200 FPS agree.
-                local slow=foe and dt or min(dt,max(0,M.rest_delay-s.quiet))
-                if not foe then s.quiet=min(M.rest_delay,s.quiet+dt) end
-                local amount=s.bank+rate*(slow+(dt-slow)*M.rest_factor)
+                local fast=0
+                if not foe then
+                    fast=max(0,quiet_dt-(M.rest_delay-s.quiet))
+                    s.quiet=min(M.rest_delay,s.quiet+quiet_dt)
+                end
+                local active=dt
+                if hit and s.hp and s.hp>=s.maxhp then
+                    active=stamped and quiet_dt or min(dt,1/30)
+                end
+                local amount=s.bank+rate*(active+fast*(M.rest_factor-1))
                 local gain=floor(amount+1e-8)
                 if gain>0 then h.hp=min(h.hp_max,h.hp+gain) end
                 s.bank=max(0,amount-gain)
@@ -2982,6 +2996,7 @@ R.pack.tactics=(function()
 local M={}
 local min,max,abs,sqrt=math.min,math.max,math.abs,math.sqrt
 local V=require("klua.vector")
+local bit=require("bit")
 local function point(p) return V.v(p.x,p.y) end
 local function gap(p,q)
     local x,y=p.x-q.x,(p.y-q.y)/.7
@@ -3076,11 +3091,27 @@ local function casting(e,now,s)
     return false
 end
 
+-- Never initiate a move into a hit that can finish this hero. Keep this
+-- separate from the current melee target: the dangerous attacker can be second.
+local function lethal_at(e,pos,enemies)
+    local closest,dist=nil,math.huge
+    for _,other in ipairs(enemies) do
+        local d=gap(pos,other.pos)
+        if d<dist and d<90 and not stunned(other) and ground(other) then
+            local a=basic(other.melee and other.melee.attacks)
+            local range=other.melee and tonumber(other.melee.range) or 0
+            if a and d<max(68,range) and e.health.hp<=(tonumber(a.damage_max) or 0)*1.12 then
+                closest,dist=other,d
+            end
+        end
+    end
+    return closest,dist
+end
 local function threats(e,enemies,groundOnly)
     local nearest,d,count,pack=nil,math.huge,0,0
     for _,f in ipairs(enemies) do
         local r=gap(e.pos,f.pos)
-        if (not groundOnly or ground(f)) and (r<d or r==d and nearest and f.id<nearest.id) then nearest,d=f,r end
+        if (not groundOnly or ground(f)) and (r<d or r==d and nearest and (f.id or 0)<(nearest.id or 0)) then nearest,d=f,r end
         if r<78 then count=count+1 end
         if r<145 then pack=pack+1 end
     end
@@ -3096,13 +3127,15 @@ local function risk(p,enemies,omit)
     end
     return cost
 end
+local function traversable(grid,mask,p)
+    if type(mask)~="number" or not grid.cell_type then return true end
+    local cell=grid:cell_type(p.x,p.y)
+    return cell and bit.band(cell,mask)~=0 and (not TERRAIN_NOWALK or bit.band(cell,TERRAIN_NOWALK)==0)
+end
 local function path(e,from,p)
     local grid=require("grid_db")
     local mask=e.nav_grid.valid_terrains
-    if type(mask)=="number" and grid.cell_type then
-        local cell=grid:cell_type(p.x,p.y)
-        if not cell or bit.band(cell,mask)==0 or (TERRAIN_NOWALK and bit.band(cell,TERRAIN_NOWALK)~=0) then return end
-    end
+    if not traversable(grid,mask,p) then return end
     local route=grid:find_waypoints(from,e.nav_rally.center,p,mask)
     if not route or #route==0 then return end
     local len,prev=0,from
@@ -3124,11 +3157,24 @@ local function move(e,s,p,now,prechecked)
     rally.center,rally.pos=point(p),point(p)
     rally.move_order,rally.new=0,true
     s.last=point(p)
+    s.automatic=true
     s.wait=now+.2
     return true
 end
+local function cancel_approach(e,s,now)
+    -- Only discard waypoints that this controller issued.
+    if not s.automatic then return end
+    local rally=e.nav_rally
+    rally.pos,rally.center=point(e.pos),point(e.pos)
+    e.nav_grid.waypoints={}
+    rally.move_order,rally.new=0,true
+    s.last,s.automatic,s.wait=point(e.pos),nil,now+.25
+end
 -- Sample the backward arc. Penalize both the new position and the path across it.
 local angles={0,.48,-.48,.94,-.94,1.36,-1.36}
+local steps={1,.72,.48}
+local escapeAngles={0,.32,-.32,.64,-.64,.96,-.96,1.25,-1.25,1.52,-1.52}
+local escapeSteps={1,.72,.48,.34,.25}
 local function back(e,s,f,enemies,now,dest,limit,emergency)
     local dx,dy=e.pos.x-f.pos.x,(e.pos.y-f.pos.y)/.7
     local d=sqrt(dx*dx+dy*dy)
@@ -3136,8 +3182,8 @@ local function back(e,s,f,enemies,now,dest,limit,emergency)
     local options={}
     local step=max(14,dest-d)
     local present=risk(e.pos,enemies,f)
-    for _,scale in ipairs({1,.72,.48}) do
-        for _,theta in ipairs(angles) do
+    for _,scale in ipairs(emergency and escapeSteps or steps) do
+        for _,theta in ipairs(emergency and escapeAngles or angles) do
             local c,b=math.cos(theta),math.sin(theta)
             local p=V.v(e.pos.x+(dx*c-dy*b)*step*scale,e.pos.y+.7*(dy*c+dx*b)*step*scale)
             local dist=gap(p,f.pos)
@@ -3152,8 +3198,14 @@ local function back(e,s,f,enemies,now,dest,limit,emergency)
         end
     end
     table.sort(options,function(a,b)return a.score<b.score end)
-    for i=1,min(#options,9) do
-        if move(e,s,options[i].p,now) then return true end
+    local grid,tries=require("grid_db"),0
+    for _,candidate in ipairs(options) do
+        -- Off-road cells must not consume the pathfinding budget.
+        if traversable(grid,e.nav_grid.valid_terrains,candidate.p) then
+            if move(e,s,candidate.p,now) then return true end
+            tries=tries+1
+            if tries>=9 then break end
+        end
     end
     -- At the edge of the assigned area, turn sideways instead of getting pinned.
     -- The midpoint must stay clear of contact and other enemies.
@@ -3196,7 +3248,7 @@ local function hammer(e,s,f,d,pack,enemies,now,R)
         or R.pack.recovery.boss(f) or f.health.ignore_damage or stunned(f)
         or e.health.hp<e.health.hp_max*.78 then return false end
     local p=close_point(e,f,24)
-    if gap(p,s.home)>110 or risk(p,enemies,f)>0 or gap(p,e.pos)<8 and d>50 then return false end
+    if gap(p,s.home)>110 or risk(p,enemies,f)>0 or lethal_at(e,p,enemies) or gap(p,e.pos)<8 and d>50 then return false end
     local out=gap(p,e.pos)<8 or path(e,e.pos,p)
     local escape=d>=78 and e.pos or V.v(f.pos.x-108,f.pos.y)
     if not out or not path(e,p,escape) then return false end
@@ -3266,14 +3318,14 @@ local function melee(e,s,p,f,d,near,enemies,now)
         s.return_at=nil
         if d>38 and gap(s.home,f.pos)<105 and near<3 then
             local q=close_point(e,f,26)
-            if risk(q,enemies,f)<60 and move(e,s,q,now) then return end
+            if risk(q,enemies,f)<60 and not lethal_at(e,q,enemies) and move(e,s,q,now) then return end
         end
         if d>58 then s.regroup=true end
         return
     end
     if s.regroup and gap(e.pos,s.home)>18 and gap(e.pos,f.pos)>46 then
         -- Back to the assigned road, never chase an enemy past it.
-        if gap(s.home,f.pos)<112 and near<2 and risk(s.home,enemies,f)<70 then
+        if near<2 and risk(s.home,enemies,f)<70 and not lethal_at(e,s.home,enemies) then
             if move(e,s,s.home,now) then s.regroup=nil end
         end
         return
@@ -3287,12 +3339,12 @@ local function melee(e,s,p,f,d,near,enemies,now)
         and not f.boss and not f.enemy.boss and not f.health.ignore_damage
         and not (e.soldier and e.soldier.target_id) then
         local q=close_point(e,f,28)
-        if risk(q,enemies,f)<20 and move(e,s,q,now) then
+        if risk(q,enemies,f)<20 and not lethal_at(e,q,enemies) and move(e,s,q,now) then
             s.intercept=now+2.5
             return
         end
     end
-    if not s.strike or now<s.strike or now-s.strike>.65 then return end
+    if not s.strike or now<s.strike then return end
     s.strike=nil
     local attack=basic(f.melee and f.melee.attacks)
     if not attack or stunned(f) or d>58 then return end
@@ -3326,22 +3378,26 @@ local function plan(e,p,game,R,enemies,now)
         s.home=point(rally.center)
         s.last=point(rally.center)
         s.busy=0
+        s.automatic,s.victim,s.lock,s.intercept,s.next_hit=nil,nil,nil,nil,nil
         s.stamps,s.reserved,s.regroup={},{},nil
         s.wait=now+(s.manual and .8 or 0)
         s.manual,s.dive,s.return_at,s.strike,s.healing=nil,nil,nil,nil,nil
     end
-    if not s.home or gap(s.last,rally.center)>2 then reset() end
     if (game.comfort_orders and game.comfort_orders[e]) or
         (game.comfort_routes and game.comfort_routes[e]) then
         s.manual,s.home=true,nil
         return
     end
+    if not s.home or gap(s.last,rally.center)>2 then reset() end
     observe(e.ranged and e.ranged.attacks,s,now,"shot")
     observe(e.melee and e.melee.attacks,s,now,"hit")
     observe(e.timed_attacks and e.timed_attacks.list,s,now,"skill")
-    if stunned(e) or e.health.ignore_damage or e.hero.disabled or rally.new or
-        now<s.wait or now<s.busy or casting(e,now,s) then return end
-    if e.motion.arrived==false and not (e.soldier and e.soldier.target_id) then return end
+    if s.strike and now-s.strike>.65 then s.strike=nil end
+    if stunned(e) or e.health.ignore_damage or e.hero.disabled or
+        now<s.busy or casting(e,now,s) then return end
+    local walking=rally.new or (e.motion.arrived==false and not (e.soldier and e.soldier.target_id))
+    if walking and not s.automatic then return end
+    if not walking then s.automatic=nil end
     local f,d,near,pack=threats(e,enemies,not p.reach)
     local blocked=e.soldier and game.store.entities[e.soldier.target_id]
     if not p.reach and alive(blocked) and blocked.enemy and ground(blocked) then
@@ -3350,26 +3406,49 @@ local function plan(e,p,game,R,enemies,now)
     local hp=e.health.hp/e.health.hp_max
     local body=R.recovery[e]
     local burst=body and body.wound and now-body.wound<1.2 and body.burst/e.health.hp_max or 0
-    local threat=f and d<68 and basic(f.melee and f.melee.attacks)
-    local incoming=threat and tonumber(threat.damage_max) or 0
-    local lethal=incoming>0 and not stunned(f) and e.health.hp<=incoming*1.12
-    if lethal or hp<=p.low or (burst>.11 and hp<min(.65,p.low+burst)) or (near>=3 and hp<p.low+.14) then
+    local lethal,reach=lethal_at(e,e.pos,enemies)
+    if lethal then f,d=lethal,reach end
+    -- Re-evaluate only our own approach. Do not interrupt a manual route,
+    -- another retreat in progress, or a skill whose windup is still active.
+    local abort=s.dive and (not f or f~=s.victim or pack>1 or stunned(f)
+        or now>=s.dive or hp<.56 or lethal or lethal_at(e,s.last,enemies))
+    local critical=lethal or hp<=p.low or (burst>.11 and hp<min(.65,p.low+burst)) or (near>=3 and hp<p.low+.14)
+    if walking then
+        local approaching=f and gap(s.last,f.pos)<d
+        if not abort and not (critical and approaching) then return end
+        if not f or d>=100 then
+            s.dive,s.victim,s.lock=nil,nil,now+3
+            if not lethal_at(e,s.home,enemies) and risk(s.home,enemies,nil)<16 and move(e,s,s.home,now) then return end
+            cancel_approach(e,s,now)
+            return
+        end
+    elseif now<s.wait and not abort and (not critical or s.healing) then return end
+    if critical then
         s.healing=true
         s.dive,s.return_at,s.strike=nil,nil,nil
-    elseif s.healing and hp>=p.resume then s.healing,s.regroup=nil,true end
+    elseif s.healing and hp>=p.resume and (p.reach or not lethal_at(e,s.home,enemies)) then
+        s.healing,s.regroup=nil,true
+    end
     if s.healing then
         local safe=p.reach and max(118,p.reach*.86) or 113
         if f and d<safe then
-            back(e,s,f,enemies,now,safe+18,260,true)
+            if not back(e,s,f,enemies,now,safe+18,260,true) and walking then
+                cancel_approach(e,s,now)
+            end
         elseif f and not p.reach and d<150 and gap(e.pos,s.home)>60 then
             -- Hold the recovery position until the higher re-entry threshold.
             s.wait=now+.16
         end
         return
     end
+    if abort and f and d<100 then
+        s.dive,s.victim,s.lock=nil,nil,now+3
+        if not back(e,s,f,enemies,now,117,146) then cancel_approach(e,s,now) end
+        return
+    end
     if not f or d>max(240,p.reach or 0) then
         s.dive,s.return_at=nil,nil
-        if gap(e.pos,s.home)>22 and risk(s.home,enemies,nil)==0 then
+        if gap(e.pos,s.home)>22 and risk(s.home,enemies,nil)==0 and not lethal_at(e,s.home,enemies) then
             if move(e,s,s.home,now) then s.regroup=nil end
         end
         return

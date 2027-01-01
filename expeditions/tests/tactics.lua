@@ -41,6 +41,7 @@ local function step(dt)
  s.tick_ts=s.tick_ts+dt
  gui:update()
  assert(not next(R.failed),R.failed["tactics.tick"] or R.failed["recovery.tick"])
+ assert(not R.tactic_error,R.tactic_error)
 end
 local function gap(a,b)
  local dx,dy=a.x-b.x,(a.y-b.y)/.7
@@ -162,6 +163,154 @@ other.health.dead=true
 a.nav_rally.new=false other.nav_rally.new=false
 step(.2)
 assert(not a.nav_rally.new and not other.nav_rally.new)
+
+do
+local passed=0
+local function check(label,pass) assert(pass,label) passed=passed+1 end
+-- Reposition after nearby contact ends without waiting for the screen to clear.
+a,f=stage_pair("hero_gerald",489)
+a.health.hp=30
+step(.12) arrive(a)
+f.pos.x=540
+a.health.hp=a.health.hp_max
+step(.31)
+check("frontline gets back with a passerby",a.nav_rally.new)
+a,f=stage_pair("hero_malik",489)
+a.health.hp=30 step(.12) arrive(a)
+f.pos.x=573
+a.health.hp=a.health.hp_max
+step(.31) step(.5)
+check("post return while enemy 113 away",a.nav_rally.new and gap(a.nav_rally.pos,v(460,360))<3)
+a,f=stage_pair("hero_bolin",490)
+step(.12) arrive(a)
+f.pos.x=654
+step(.5) step(1)
+check("rejoin firing range after enemy moves",a.nav_rally.new and gap(a.nav_rally.pos,f.pos)<200)
+a,f=stage_pair("hero_bolin",490)
+step(.12) arrive(a)
+f.pos.x=470
+step(.5) step(1)
+check("avoid returning to unsafe post",not a.nav_rally.new or gap(a.nav_rally.pos,f.pos)>=70)
+a,f=stage_pair("hero_malik",486)
+step(.11)
+a.melee.attacks[1].ts=s.tick_ts
+a.unit.is_stunned=true
+step(1)
+a.unit.is_stunned=false
+f.pos.x=532
+step(.18)
+check("intercept after expired strike",a.nav_rally.new)
+a,f=hammer()
+step(.11)
+a.nav_rally.new=false a.motion.arrived=false a.pos.x=483
+s.entities[3]=enemy(526) s.entities[3].id=3
+step(.4)
+check("abort unsafe hammer mid approach",a.nav_rally.new and a.nav_rally.pos.x<483)
+a,f=hammer()
+step(.11)
+a.nav_rally.new=false a.motion.arrived=false a.pos.x=482 a.health.hp=20
+step(.5)
+check("evacuate injured hero mid approach",a.nav_rally.new and a.nav_rally.pos.x<482)
+a,f=stage_pair("hero_gerald",488)
+a.soldier.target_id=2
+s.entities[3]=enemy(485)
+s.entities[3].id=3
+s.entities[3].melee.attacks[1].damage_max=300
+step(.11)
+check("second attacker can kill hero",a.nav_rally.new and a.nav_rally.pos.x<460)
+a,f=stage_pair("hero_gerald",488)
+a.soldier.target_id=2
+f.melee.attacks[1].damage_max=300
+step(.11) arrive(a) step(.4)
+check("no immediate reengage lethal enemy",not a.nav_rally.new or gap(a.nav_rally.pos,f.pos)>90)
+a,f=stage_pair("hero_malik",480)
+step(.11)
+a.health.hp=a.health.hp_max-100
+a.regen.last_hit_ts=6
+step(6)
+check("hit at end of long tick not precounted as rest",M.rate(a)<5)
+a,f=stage_pair("hero_malik",480)
+a.health.hp=55 a.regen.last_hit_ts=.02
+step(.1)
+a.health.hp=54 a.regen.last_hit_ts=.2
+step(.1) step(4.95)
+check("five full seconds after hit",M.rate(a)==3.5)
+
+-- If the escape cell closes during a hammer approach, abort in place.
+a,f=hammer()
+step(.11)
+a.nav_rally.new=false a.motion.arrived=false a.pos.x=482
+s.entities[3]=enemy(526) s.entities[3].id=3
+grid.open=false
+step(.45)
+check("path sealed during dive",a.nav_rally.new and gap(a.nav_rally.pos,a.pos)<1 and #a.nav_grid.waypoints==0)
+grid.open=true
+-- A hero must not dive into a fatal single hit just because it is not a boss.
+a,f=hammer()
+f.melee.attacks[1].damage_max=300
+step(.11)
+check("lethal hammer destination",not a.nav_rally.new or a.nav_rally.pos.x<=460)
+-- Cast release must not be inferred from a prior basic attack.
+a,f=stage_pair("hero_bolin",575)
+step(.11) a.ranged.attacks[1].ts=s.tick_ts
+a.unit.is_stunned=true
+step(1)
+a.unit.is_stunned=false
+a.render={sprites={{name="attack",ts=s.tick_ts}}}
+f.pos.x=490
+step(.11)
+check("old strike cannot break new windup",not a.nav_rally.new)
+-- Direct player orders during an AI move. Exercise actual key and order hooks.
+do
+ local oldWindow=gui.window
+ local oldMode=gui.mode
+ local oldKeys,oldPress,oldRelease=gui.keypressed,gui.mousepressed,gui.mousereleased
+ local empty=function()return false end
+ gui.keypressed,gui.mousepressed,gui.mousereleased=empty,empty,empty
+ GUI_MODE_RALLY_HERO=11
+ gui.mode=11 gui.c_select_hero_idx=empty gui.ism_data={[11]={{[4]=empty}}}
+ gui.window={ci=empty}
+ love.keyboard={isDown=empty}
+ up(stage,"bind_battle")(game)
+ local order=up(gui.mousepressed,"order_selected")
+ local ground=up(order,"ground_order")
+ for _,key in ipairs({"s","ы","Ы"}) do
+  a,f=hammer()
+  gui.selected_entity=a
+  step(.11)
+  s.entities[2]=nil
+  check("hold key "..key,gui:keypressed(key,false))
+  arrive(a)
+  s.entities[2]=f f.pos.x=a.pos.x+25
+  step(.5)
+  check("hold kept "..key,not a.nav_rally.new)
+  local _,rejected=ground(game,{},empty)
+  step(1)
+  check("invalid click keeps hold",not rejected and not a.nav_rally.new)
+  gui.c_set_rally=function()
+   a.nav_rally.center=v(400,370) a.nav_rally.pos=v(400,370) a.nav_rally.new=true
+   a.motion.arrived=false
+  end
+  local _,ok=ground(game,{},function()return true end)
+  a.health.hp=20
+  step(.2)
+  check("manual destination protected",ok and a.nav_rally.pos.x==400)
+  arrive(a)
+  step(1.1)
+  check("resume after accepted order",a.nav_rally.new and a.nav_rally.pos.x<400)
+ end
+ gui.selected_entity=nil gui.mode=oldMode gui.window=oldWindow
+ gui.keypressed,gui.mousepressed,gui.mousereleased=oldKeys,oldPress,oldRelease
+end
+-- Enter a paused frame, then fast-forward the host clock without simulating a tick.
+a,f=stage_pair("hero_bolin",490)
+s.paused=true step(9)
+check("no movement on pause",not a.nav_rally.new)
+s.paused=false a.health.hp=50
+step(.1)
+check("pause time excluded",M.rate(a)==.5 and a.health.hp==50)
+print("Additional movement, order and hit-clock checks",passed)
+end
 
 -- A repeatable timing model, not an engine playthrough. Same hero and pursuer
 -- with and without footwork. Only count impacts after a completed windup.

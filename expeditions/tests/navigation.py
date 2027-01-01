@@ -46,16 +46,32 @@ setup += "local heal=(function()\n"+(root/"recovery.lua").read_text("utf8")+"\ne
 checks=r"""
 local count,levels,valid=0,0,0
 local data=balance()
+local roster={}
+for name in pairs(data.heroes) do
+ if name:match("^hero_") then assert(AI.profiles[name],name) roster[#roster+1]=name end
+end
+table.sort(roster)
+assert(#roster==15)
+local groups,missing=0,0
 for i=1,24 do
  local name=string.format("level%02d",i)
  G:load(name)
- local found=0
- for yy=150,650,40 do
-  for xx=140,910,45 do
-   if found<5 and G:cell_type(xx,yy)==1 then
-    local h={template_name="hero_bolin",hero={},id=1,nav_grid={valid_terrains=1,waypoints={}},
-        pos=v(xx,yy),nav_rally={center=v(xx,yy),pos=v(xx,yy)},health={hp=150,hp_max=200},motion={arrived=true}}
-    local f={id=2,pos=v(xx+30,yy),enemy={},health={hp=50,hp_max=50}}
+ local samples={}
+ for yy=110,650,32 do
+  for xx=100,950,36 do
+   if G:cell_type(xx,yy)==1 then samples[#samples+1]=v(xx,yy) end
+  end
+ end
+ assert(#samples>=8,name)
+ for _,hero in ipairs(roster) do
+  local found=0
+  for j=1,8 do
+    -- Fixed, distributed starts selected without consulting pathfinder results.
+    local u=samples[1+math.floor((j-.5)*#samples/8)]
+    local xx,yy=u.x,u.y
+    local h={template_name=hero,hero={},id=1,nav_grid={valid_terrains=1,waypoints={}},
+        pos=v(xx,yy),nav_rally={center=v(xx,yy),pos=v(xx,yy)},health={hp=28,hp_max=200},motion={arrived=true}}
+    local f={id=2,pos=v(xx+(j%2==0 and 30 or -30),yy),enemy={},health={hp=50,hp_max=50}}
     local R={pack={recovery=heal},log=print}
     local game={game_gui={},store={entities={h,f},tick_ts=1}}
     heal.start(R) AI.start(R)
@@ -65,14 +81,20 @@ for i=1,24 do
     if h.nav_rally.new then
      local q=h.nav_rally.pos
      assert(G:cell_type(q.x,q.y)==1 and #h.nav_grid.waypoints>0)
+     local d=(q.x-f.pos.x)^2+((q.y-f.pos.y)/.7)^2
+     assert(d>30^2 and (q.x-xx)^2+((q.y-yy)/.7)^2<=215^2+.01)
      found=found+1 count=count+1
+    else
+     assert(h.nav_rally.pos.x==xx and h.nav_rally.pos.y==yy and #h.nav_grid.waypoints==0)
     end
-   end
   end
+  if found==0 then missing=missing+1 print("no route",hero,i) end
+  groups=groups+1
  end
- assert(found>0,"no legal retreat on "..name)
  levels=levels+1
 end
+assert(missing==0 and groups==360 and valid==2880)
+assert(count==valid, "Emergency retreat regression on the fixed 24-map fixture")
 local n,tiers=0,0
 for name,family in pairs(data.enemies) do
  for id,obj in pairs(family.hp and {[name]=family} or family) do
@@ -88,6 +110,7 @@ for name,family in pairs(data.enemies) do
   end
  end
 end
+assert(n==80 and tiers==320)
 return string.format("%d campaign grids, %d legal retreats / %d candidate positions, %d enemy entries, %d tier checks",levels,count,valid,n,tiers)
 """
 print(run(game,setup+checks,deps+grids))

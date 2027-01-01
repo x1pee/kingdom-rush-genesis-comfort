@@ -87,18 +87,32 @@ function M.tick(R,store,dt)
                 states[e]=s
             end
             local loss=s.maxhp==h.hp_max and s.hp-h.hp or 0
-            local hit=loss>0 or (s.hp and type(stamp)=="number" and stamp>0 and stamp~=s.stamp and stamp<=store.tick_ts)
+            -- A hit observed at the end of a long frame cannot give rest credit
+            -- for the time before impact. Some summons have no native hit clock.
+            local now=store.tick_ts
+            local stamped=type(stamp)=="number" and stamp>0 and stamp~=s.stamp
+                and stamp<=now and stamp>=now-dt-1e-7
+            local hit=loss>0 or stamped
+            local quiet_dt=dt
             if hit then
-                s.quiet,s.wound,s.burst=0,store.tick_ts,max(0,loss)
+                quiet_dt=stamped and min(dt,max(0,now-stamp)) or 0
+                s.quiet,s.wound,s.burst=0,now-quiet_dt,max(0,loss)
             end
             s.rate=rate
             if h.hp>=h.hp_max or foe and h.ignore_damage then
                 s.bank,s.quiet=0,0
             else
                 -- Split a frame at the threshold so 30 and 200 FPS agree.
-                local slow=foe and dt or min(dt,max(0,M.rest_delay-s.quiet))
-                if not foe then s.quiet=min(M.rest_delay,s.quiet+dt) end
-                local amount=s.bank+rate*(slow+(dt-slow)*M.rest_factor)
+                local fast=0
+                if not foe then
+                    fast=max(0,quiet_dt-(M.rest_delay-s.quiet))
+                    s.quiet=min(M.rest_delay,s.quiet+quiet_dt)
+                end
+                local active=dt
+                if hit and s.hp and s.hp>=s.maxhp then
+                    active=stamped and quiet_dt or min(dt,1/30)
+                end
+                local amount=s.bank+rate*(active+fast*(M.rest_factor-1))
                 local gain=floor(amount+1e-8)
                 if gain>0 then h.hp=min(h.hp_max,h.hp+gain) end
                 s.bank=max(0,amount-gain)

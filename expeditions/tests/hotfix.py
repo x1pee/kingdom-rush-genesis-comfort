@@ -56,7 +56,7 @@ local mod=(function()
 checks = r"""
 end)()
 local R=mod.expedition
-assert(R.version=="0.8.0" and not R.frontier and not R.mission)
+assert(R.version=="0.8.1" and not R.frontier and not R.mission)
 local M=R.pack.recovery
 mod:init()
 mod:init()
@@ -198,6 +198,36 @@ gui.gui_hud_hidden=true
 bar:_draw_children()
 assert(draws==3 and #calls==15)
 gui.gui_hud_hidden=false
+-- Validate actual label contents as recovery changes, including the longest
+-- rate in both locales. A hit at the frame boundary must clear the rest bonus.
+for _,fps in ipairs({30,60,144,200}) do
+ s=battle()
+ local h=unit("hero_malik",470)
+ h.hero.level=10
+ s.entities={h}
+ advance(5*fps-1,fps)
+ assert(M.rate(h)==5.1 and h.health.hp==35)
+ advance(1,fps)
+ assert(M.rate(h)==25.5)
+ local text
+ local metrics={getWidth=function(_,str)return #str*28 end,getHeight=function()return 40 end}
+ local paint={setColor=function()end,setFont=function()end,
+  print=function(str,x,y,angle,k)
+   assert(x>=127 and x+metrics:getWidth(str)*k<=162 and y>=35.5 and y+k*40<=54.7)
+   text=str
+  end}
+ M.draw(paint,metrics,h,true) assert(text=="+25,5")
+ M.draw(paint,metrics,h,false) assert(text=="+25.5")
+ advance(5*fps,fps)
+ assert(h.health.hp==163)
+ h.health.hp=h.health.hp-10
+ h.regen.last_hit_ts=s.tick_ts+1/fps
+ advance(1,fps)
+ M.draw(paint,metrics,h,true) assert(text=="+5,1")
+ advance(5*fps-1,fps) assert(M.rate(h)==5.1)
+ advance(1,fps) assert(M.rate(h)==25.5)
+end
+s=battle()
 exact=true video()
 assert(width==3440 and x==0)
 exact,fail=false,true video()
