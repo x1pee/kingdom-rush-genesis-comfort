@@ -26,7 +26,10 @@ do
         local before=h.health.hp_max
         local v=R.roster[h]
         v.xp=10000
-        local levels={1,1,2,2,2,3,3,3,4,4,4,5,5,5,5}
+        local levels={1,1,2,2,2,3,3,3,4,4,4,5,7,9,10}
+        local atFive
+        h.motion.max_speed=spec.speed
+        if name=="hero_osnir" then h.antler_slam={cooldown_min=4,cooldown_max=8} end
         for wave=1,15 do
             s.wave_group_number=wave
             step(.11)
@@ -35,6 +38,13 @@ do
             assert(read.bonus==h.health.hp_max-before and read.bonus>0,name.." reserve")
             assert(read.speed and math.abs(read.speed-1/basic.cooldown)<1e-6,name.." attack clock")
             assert(read.heal==M.rate(h) and read.haste>0 and read.speed>1/baseCD,name)
+            if wave==12 then
+                atFive={hp=read.bonus,cd=basic.cooldown,skill=v.hasteSkill}
+            elseif wave==15 then
+                assert(read.bonus>atFive.hp and v.hasteSkill>atFive.skill and v.signature>1.5,name)
+                assert(basic.cooldown<atFive.cd and h.motion.max_speed>spec.speed*1.10,name.." capstone")
+                assert(select(1,R.pack.service.progress(R,h))==10)
+            end
             if range then assert(read.range>range and read.range==basic.max_range,name.." reach") end
         end
         for i,id in ipairs({"skill_a","skill_b","skill_c","ultimate"}) do
@@ -43,6 +53,10 @@ do
             if cd and cd>=2 and cd<=45 and i~=4 then
                 assert(math.abs(act.cooldown-math.max(1.5,cd*(1-v.hasteSkill)))<.00001,name..id)
             else assert(act.cooldown==cd,name.." special clock") end
+        end
+        if h.antler_slam then
+            assert(math.abs(h.antler_slam.cooldown_min-4*(1-v.hasteSkill))<.001)
+            assert(math.abs(h.antler_slam.cooldown_max-8*(1-v.hasteSkill))<.001)
         end
         local prior=basic.cooldown
         step(.4) step(.4)
@@ -58,7 +72,8 @@ do
         step(.11) R.roster[h].xp=100000
         for wave=1,n do
             s.wave_group_number=wave step(.11)
-            assert((R.roster[h].rank==5)==(wave>=math.ceil(n*.8)),n)
+            assert((R.roster[h].rank>=5)==(wave>=math.ceil(n*.8)),n)
+            assert((R.roster[h].rank==10)==(wave>=math.ceil(n*.97)),n)
         end
     end
  end

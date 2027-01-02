@@ -63,7 +63,10 @@ function M.valid(e,p)
 end
 local function clear(G,mask,a,b)
     local dx,dy=b.x-a.x,b.y-a.y
-    local n=math.ceil(sqrt(dx*dx+dy*dy)/3)
+    -- Long legs produced by waypoint smoothing can clip a narrow outside
+    -- corner between two coarse samples. Keep short grid searches cheap.
+    local length=sqrt(dx*dx+dy*dy)
+    local n=math.ceil(length/(length>12 and .85 or 3))
     for i=1,n do
         if not legal(G,mask,a.x+dx*i/n,a.y+dy*i/n) then return false end
     end

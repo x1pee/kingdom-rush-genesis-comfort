@@ -138,7 +138,7 @@ print("Exit intercept routes",steps,gates)
 assert(missing==0 and groups==360 and valid==2880)
 assert(count==valid, "Emergency retreat regression on the fixed 24-map fixture")
 -- Validate legal retreat decisions starting ON a road, including every leg.
-local checked,moved,stayed,offroad=0,0,0,0
+local checked,moved,stayed,offroad,contacts=0,0,0,0,0
 for i=1,24 do
  local map=string.format("level%02d",i)
  G:load(map)
@@ -226,6 +226,81 @@ for i=1,24 do
     end
  end
  assert(#samples>=8,map)
+ -- Spawn a moving front and a healthy melee hero on the same road. Follow
+ -- the controller's actual waypoint list; require contact plus a full windup.
+ local chosen
+ for pi,paths in ipairs(P.paths) do
+    local mid=paths[1]
+    if mid and not chosen then
+        for n=1,#mid-35 do
+            local good=true
+            for k=n,n+35 do
+                local p=mid[k]
+                if not p or not lane.valid(probe,p) or p.x<70 or p.x>970 or p.y<80 or p.y>700
+                  or k>n and not lane.clear(probe,mid[k-1],p) then good=false break end
+            end
+            if good then
+                local d=math.sqrt((mid[n].x-mid[n+35].x)^2+((mid[n].y-mid[n+35].y)/.7)^2)
+                if d>=135 then chosen={pi,n,mid} break end
+            end
+        end
+    end
+ end
+ assert(chosen,"missing engagement road "..map)
+ local pi,n,mid=unpack(chosen)
+ for _,hero in ipairs(roster) do
+    if not AI.profiles[hero].reach then
+        local speed=({hero_gerald=75,hero_rhodes=64,hero_connor=84,hero_malik=75,hero_oni=88,hero_ignus=85,hero_princess=76})[hero]
+        for _,pace in ipairs({data.heroes[hero].speed,speed,speed*1.28}) do
+        local first=mid[n+35]
+        local hit={basic_attack=true,cooldown=1.5,ts=-10,hit_time=.25}
+        local h={template_name=hero,hero={},id=1,nav_grid={valid_terrains=1,waypoints={}},
+            pos=v(first.x,first.y),nav_rally={center=first,pos=first},soldier={},unit={},melee={range=44,attacks={hit}},
+            health={hp=250,hp_max=250},motion={arrived=true,max_speed=pace}}
+        local f={id=2,pos=mid[n],enemy={},health={hp=100,hp_max=100},motion={max_speed=30},
+            nav_path={pi=pi,spi=1,ni=n}}
+        local R={pack={lane=lane,recovery=heal,director=director,tactics=AI},log=print}
+        local game={game_gui={},store={entities={h,f},tick_ts=1}}
+        heal.start(R) AI.start(R)
+        local release,landed,walked
+        for tick=1,70 do
+            local now=tick*.1
+            if not release then
+                local ni=n+math.min(35,math.floor(30*now/P.average_node_dist))
+                f.pos,f.nav_path.ni=mid[ni],ni
+            end
+            game.store.tick_ts=now
+            AI.tick(R,game)
+            assert(not R.tactic_error,R.tactic_error)
+            if h.nav_rally.new then
+                h.nav_rally.new=false
+                h.motion.arrived=false
+                assert(not release,"cancelled first hit "..hero)
+            end
+            local way=h.nav_grid.waypoints
+            local goal=way[1]
+            if goal then
+                local x,y=goal.x-h.pos.x,goal.y-h.pos.y
+                local t=math.min(1,h.motion.max_speed*.1/math.max(.01,math.sqrt(x*x+(y/.7)^2)))
+                local nextPos=v(h.pos.x+x*t,h.pos.y+y*t)
+                assert(lane.clear(h,h.pos,nextPos) and lane.valid(h,nextPos),map.." crossed grass")
+                h.pos=nextPos
+                if t>=1 then table.remove(way,1) end
+                walked=true
+            end
+            h.motion.arrived=#way==0
+            local gap=math.sqrt((h.pos.x-f.pos.x)^2+((h.pos.y-f.pos.y)/.7)^2)
+            if h.motion.arrived and gap<=44 then
+                if not release then
+                    hit.ts,h.soldier.target_id,release=now,2,now+.25
+                elseif now>=release then landed=true break end
+            end
+        end
+        assert(walked and landed,hero.." no contact "..map)
+        contacts=contacts+1
+        end
+    end
+ end
  local bad=false
  for x=100,920,20 do
     local q=v(x,350)
@@ -263,6 +338,7 @@ for i=1,24 do
     assert(ok>=4,"no safe road dodges "..hero.." "..map.." "..ok)
  end
 end
+assert(contacts==504) print("Moving road contacts and completed attack windows",contacts)
 assert(checked==2880 and offroad>=20 and moved>=2600)
 print("Road-only checks, moved, held, grass rejected on maps",checked,moved,stayed,offroad)
 local n,tiers=0,0

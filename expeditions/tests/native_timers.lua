@@ -60,4 +60,38 @@ for _,kind in ipairs({"ranger","catapult","archers","sniper","tree"}) do
         n=n+1
     end
 end
+-- Run Gerald's own death branch through the 40% restoration or ordinary death.
+-- Set the clock after the engine has initialized the spawn attack timers.
+do
+    DAMAGE_EAT=1 simulation=fake
+    local function death(disabled,age)
+        local store={tick_ts=60,wave_group_number=1,entities={}}
+        local e={id=1,hero={skills={talent_1={disabled=true},talent_2={disabled=true},skill_a={},skill_b={},skill_c={},ultimate={}}},
+            health_bar={},timed_attacks=list(),ui={},render={sprites={{}}},soldier={}}
+        local a=e.timed_attacks.list[3]
+        a.cooldown=data.heroes.hero_gerald.skill_c.cooldown
+        a.disabled=disabled
+        a.hp_ptg=.4
+        e.health=setmetatable({hp=0,hp_max=220,last_damage_types=0},{__index=function(t,k)
+            if k=="dead" then a.ts=store.tick_ts-age return true end
+        end})
+        fake.animation_start=function() end
+        fake.create_entity=function()return {render={sprites={{}}}} end
+        fake.y_hero_animation_wait=function() coroutine.yield("revive") end
+        fake.y_hero_death_and_respawn_kr5=function() coroutine.yield("ordinary") end
+        local co=coroutine.create(scripts.hero_gerald.update)
+        debug.sethook(co,function() error("Gerald did not reach death branch") end,"",100000)
+        local ok,action=coroutine.resume(co,e,store)
+        debug.sethook(co)
+        assert(ok,tostring(action))
+        if action=="revive" then
+            assert(e.health.hp==88 and not e.health.ignore_damage and a.ts==store.tick_ts)
+        end
+        return action
+    end
+    assert(death(true,55)=="ordinary")
+    assert(death(false,50)=="ordinary")
+    assert(death(false,50.125)=="revive")
+    print("Native Gerald death branch, 88/220 HP, clock and disabled skill OK")
+end
 return "Native tower rank updates "..n

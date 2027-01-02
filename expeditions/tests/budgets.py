@@ -45,15 +45,22 @@ for i=1,24 do
                 end
                 R.party=mode==6 and 5 or 2
                 for name in pairs(B.heroes) do if name:match("^hero_") then
-                    local e={id=1,hero={level=3},template_name=name}
-                    local v={rank=0,xp=0,kills=0,done=0}
+                    local e={id=1,hero={level=3},template_name=name,health={hp=150,hp_max=150}}
+                    local v={rank=0,xp=0,kills=0,done=0,report=1e9}
                     R.roster[e]=v
                     local _,_,_,first=service.progress(R,e)
                     local target=v.target
                     assert(target and first>0 and first<target)
+                    for _,lv in ipairs({1,10}) do
+                        local copy={template_name=name,hero={level=lv}}
+                        R.roster[copy]={rank=0,xp=0}
+                        service.progress(R,copy)
+                        assert(R.roster[copy].target==target,name.." meta penalty")
+                        R.roster[copy]=nil
+                    end
                     minGoal=math.min(minGoal,target) maxGoal=math.max(maxGoal,target)
                     R.pack.tactics.profiles[name]=true
-                    local f={id=2,enemy={},health={hp=target*2,hp_max=target*2}}
+                    local f={id=2,enemy={},health={hp=target*4,hp_max=target*4}}
                     st.entities={e,f}
                     local gate=R.fastRanks and 1 or math.ceil(R.waves*.8)
                     local function hit(n)
@@ -62,12 +69,33 @@ for i=1,24 do
                         service.damage(R,st)
                     end
                     R.wave=math.max(0,gate-1)
-                    hit(target-1)
-                    assert(v.rank<5 and v.done==target-1 and v.xp==target-1)
+                    local rate=service.rate(e)
+                    local function required(xp) return math.ceil(xp/rate-1e-8) end
+                    local need=required(target)
+                    hit(need-1)
+                    assert(v.rank<5 and v.done==need-1 and v.xp<target)
                     R.wave=gate
                     hit(1)
-                    assert(v.rank==5 and v.done==target and v.kills==0)
+                    assert(v.rank==5 and v.done==need and v.xp>=target and v.kills==0)
                     if mode==1 and i==8 and tier==3 and name=="hero_connor" then observed=target end
+                    for nextRank=6,10 do
+                        local rank,_,unlock,cost=service.progress(R,e)
+                        assert(rank==nextRank-1 and cost>target)
+                        R.wave=math.max(gate,unlock-1)
+                        hit(required(cost)-v.done-1)
+                        assert(v.rank==rank,"bonus XP gate")
+                        hit(1)
+                        if R.wave<unlock then
+                            assert(v.rank==rank,"bonus wave gate")
+                            R.wave=unlock
+                            -- No extra hit needed on a new wave.
+                            st.wave_group_number=unlock
+                            st.damage_queue={}
+                            service.tick(R,st)
+                        end
+                        assert(v.rank==nextRank and v.xp>=cost and v.xp<cost+2)
+                    end
+                    assert(v.xp>=2.38*target and v.xp<=2.4*target+2 and select(1,service.progress(R,e))==10)
                     cases=cases+1
                 end end
             end
@@ -82,7 +110,7 @@ for k,lv in pairs({hero_princess=5,hero_bolin=6}) do
     local v={rank=0,xp=0}
     local R={pack={trace={event=function()end}},budget={hp=68480},party=2,waves=15,roster={[e]=v}}
     service.progress(R,e)
-    assert(v.target>=11000 and v.target<=14500)
+    assert(v.target>=8500 and v.target<=11000)
     print("Wave HP replay",k,v.target)
 end
 return string.format("Native schedules %d, hero and tier cases %d, mean campaign %.2f, L8 target %d, range %d-%d",nr,cases,total/24,observed,minGoal,maxGoal)

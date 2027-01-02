@@ -367,6 +367,46 @@ local function lane(f,i,pi)
  f.nav_path={pi=pi,spi=1,ni=i}
  f.pos=P.paths[pi][1][i]
 end
+do
+ local c=0
+ for name,style in pairs(AI.profiles) do
+    if not style.reach then
+        local h,u=stage_pair(name,680)
+        h.motion.max_speed=55
+        step(.12)
+        assert(h.nav_rally.new and gap(h.nav_rally.pos,u.pos)<=36,name.." no path fallback")
+        c=c+1
+    end
+ end
+ local h,u=stage_pair("hero_gerald",510)
+ h.motion.max_speed=55
+ lane(u,75)
+ local far=enemy(899) far.id=3 lane(far,141)
+ s.entities[3]=far
+ step(.15)
+ assert(R.jobs[h].f==u and not R.jobs[h].guard,"unreachable exit took priority")
+ local held,foe=stage_pair("hero_gerald",486)
+ lane(foe,71) held.soldier.target_id=foe.id foe.enemy.blockers={held.id}
+ s.entities[3]=far step(.15)
+ assert(not held.nav_rally.new,"abandoned live block")
+ local m,r=stage_pair("hero_gerald",660)
+ m.motion.max_speed=55 r.motion={max_speed=40}
+ lane(r,28)
+ step(.12)
+ assert(m.nav_rally.new and m.nav_rally.pos.x>r.pos.x+52,"aim behind moving wave")
+ m.nav_rally.new=false m.motion.arrived=false m.pos=v(370,360)
+ lane(r,48) step(.17)
+ assert(m.nav_rally.new and gap(m.pos,m.nav_rally.pos)<2,"ran past contact")
+ local x,y=stage_pair("hero_gerald",560)
+ x.unit.damage_factor=1 x.timed_attacks={list={{cooldown=10,ts=-60}}}
+ s.wave_group_total=15 s.wave_group_number=12
+ step(.12)
+ local v=R.roster[x] v.xp=11000 step(.12)
+ local before=x.timed_attacks.list[1].cooldown
+ s.wave_group_number=15 step(.5)
+ assert(c==7 and v.rank==10 and x.timed_attacks.list[1].cooldown<before)
+ print("Melee advances, contact, frontline priority and rank X",c)
+end
 a,f=stage_pair("hero_zefira",860)
 lane(f,128)
 a.health.hp=12
@@ -444,13 +484,81 @@ s.entities[2].pos.x=485
 step(.2) check(not a.nav_rally.new,"mortar windup")
 step(.7) check(a.nav_rally.new,"kite after mortar")
 
+do
+ local function relic(level,disabled,age)
+    local h,u=stage_pair("hero_gerald",483)
+    h.health.hp=12 h.soldier.target_id=2
+    h.hero.skills.skill_c={level=level,disabled=level==0}
+    u.enemy.blockers={h.id}
+    h.timed_attacks={list={{disabled=true},{disabled=true},{disabled=disabled,ts=s.tick_ts-age,cooldown=50}}}
+    step(.125)
+    return h,u
+ end
+ local h=relic(0,false,65)
+ assert(h.nav_rally.new,"untrained relic")
+ h=relic(1,true,65)
+ assert(h.nav_rally.new,"disabled relic")
+ h=relic(1,false,49.875)
+ assert(h.nav_rally.new,"native relic timer is strict")
+ h=relic(1,false,50)
+ assert(not h.nav_rally.new,"ready relic should hold")
+ h.timed_attacks.list[3].ts=s.tick_ts
+ step(.85)
+ assert(h.nav_rally.new,"spent relic must retreat")
+ local m,z=stage_pair("hero_gerald",646)
+ m.health.hp=11
+ m.hero.skills.skill_c={level=1}
+ m.timed_attacks={list={{disabled=true},{disabled=true},{disabled=false,ts=-60,cooldown=50}}}
+ step(.12)
+ assert(m.nav_rally.new and m.nav_rally.pos.x>570,"ready relic: charge")
+ package.loaded.path_db=P
+ local h,u=stage_pair("hero_gerald",486)
+ lane(u,71) h.soldier.target_id=2 u.enemy.blockers={h.id}
+ local f3,f4=enemy(550),enemy(526)
+ f3.id=3 f4.id=4 lane(f3,82) lane(f4,78)
+ s.entities[3]=f3 step(.12)
+ R.roster[h].close=s.tick_ts R.roster[h].lastTarget=u.id
+ step(.12) assert(not h.nav_rally.new,"do not abandon a duel for one runner")
+ s.entities[4]=f4 step(.12)
+ assert(h.nav_rally.new and h.nav_rally.pos.x>=526,"intercept bypassing pack")
+ h.nav_rally.new=false h.motion.arrived=false h.soldier.target_id=nil
+ step(.12) assert(not h.nav_rally.new,"reacquired previous blocker")
+ package.loaded.path_db=prev
+end
 local function apply(u,t,amount)
  s.damage_queue={{source_id=u.id,target_id=t.id,damage_applied=amount}}
  R.pack.service.damage(R,s)
  R.pack.service.damage(R,s)
 end
+do
+ local walk={hero_gerald={75,155},hero_rhodes={64,165},hero_connor={84,135},hero_malik={75,145},
+    hero_oni={88,125},hero_ignus={85,125},hero_princess={76,130}}
+ for name in pairs(AI.profiles) do
+    local h,u=stage_pair(name,490)
+    h.motion.max_speed=stats.heroes[name].speed
+    AI.manual(h,false,s.tick_ts)
+    h.soldier.target_id=u.id
+    step(.12)
+    local x=walk[name]
+    local V=R.roster[h]
+    assert(V.xp==0 and math.abs(h.motion.max_speed-(x and x[1] or stats.heroes[name].speed))<.001,name.." march")
+    for i=1,100 do apply(h,u,1) end
+    assert(V.xp==(x and x[2] or 100) and V.done==100 and V.kills==0,name.." XP rounding")
+    apply(u,h,25)
+    assert(V.defense==(x and 10 or 5),name.." defense")
+    u.health.hp=0 apply(h,u,1)
+    assert(V.kills==1 and V.finish==1 and V.done==101,name.." last hit")
+    if x then
+        h.motion.max_speed=17
+        step(.15) assert(h.motion.max_speed==17,name.." slow")
+        h.motion.max_speed=stats.heroes[name].speed
+        step(.15) assert(math.abs(h.motion.max_speed-x[1])<.001,name.." slow expired")
+    end
+ end
+end
 for name in pairs(AI.profiles) do
  a,f=stage_pair(name,490)
+ s.wave_group_total=15 s.wave_group_number=12
  a.hero.skills={skill_a={level=2},skill_b={level=2}}
  a.unit.damage_factor=1.5
  a.health.hp=math.floor(a.health.hp_max*.45)
@@ -639,7 +747,7 @@ end
 a,f=stage_pair("hero_gerald",489)
 a.unit.damage_factor=1
 step(.11)
-apply(a,f,240) step(.1)
+apply(a,f,240) apply(a,f,260) step(.1)
 check(R.roster[a].rank==1,"rank before replacement")
 a.health.dead=true step(.1)
 local revived=actor("hero_gerald")

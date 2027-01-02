@@ -1,8 +1,10 @@
 -- Battle-local experience, with a separate unlock schedule for finite waves.
 local M={}
 local min,max,floor=math.min,math.max,math.floor
-local thresholds={180,480,1000,1900,3300}
-local gates={.06,.20,.40,.60,.80}
+-- V is the regular goal. The second lap rewards exceptional participation.
+local thresholds={500,1100,1775,2500,3300,4090,4850,5620,6610,7880}
+M.maxRank=#thresholds
+local gates={.06,.20,.40,.60,.80,.83,.86,.90,.93,.97}
 -- Final bonuses in percent: reserve HP, damage (relative to stock), attacks/s,
 -- recovery rate, attack reach, skill recharge reduction, aimed skill reach.
 local kits={
@@ -30,7 +32,7 @@ local pace={
 local function values(e,v)
     local name=(e.template_name or ""):gsub("^hero_","")
     local k=kits[name] or fallback
-    local rank=v.rank
+    local rank=min(5,v.rank)
     local growth=pace[k[8]][rank] or 0
     local reserve=(k[8]=="guard" and pace.guard or k[8]=="swift" and pace.swift or pace.caster)[rank] or 0
     local speed=(k[8]=="swift" and pace.swift or k[8]=="caster" and pace.caster or pace.late)[rank] or 0
@@ -43,6 +45,22 @@ local function values(e,v)
     v.reach=k[5]*reach/100
     v.hasteSkill=k[6]*casting/100
     v.castRange=k[7]*casting/100
+    v.move,v.signature=0,1
+    local extra=v.rank-5
+    if extra>0 then
+        -- VI: reuse and signature sustain. VII: pursuit and reach.
+        -- VIII: basic tempo. IX: endurance. X: capstone for the entire kit.
+        local top=extra==5
+        v.hasteSkill=min(.44,v.hasteSkill+.06+(top and .07 or 0))
+        v.signature=1.30+(extra>=4 and .20 or 0)+(top and .30 or 0)
+        v.move=(extra>=2 and (k[5]==0 and .17 or .12) or 0)+(top and .11 or 0)
+        v.reach=v.reach+(extra>=2 and k[5]>0 and .08 or 0)
+        v.castRange=v.castRange+(extra>=2 and .09 or 0)
+        v.haste=v.haste+(extra>=3 and .16 or 0)+(top and .16 or 0)
+        v.sustain=v.sustain+(extra>=4 and .34 or 0)+(top and .32 or 0)
+        v.hpPct=v.hpPct+extra*.06+(extra>=4 and .24 or 0)+(top and .18 or 0)
+        v.dmg=v.dmg*(1+.055*extra+(top and .27 or 0))
+    end
 end
 -- Read the schedule the game actually loaded, including alternate modes.
 -- Ignore one-off scripted summons when budgeting. They still award damage.
@@ -99,13 +117,30 @@ local kitCredit={
     bolin=10,illiana=8,zefira=9,myriath=8,osnir=10,ashbite=7,drakkan=9,
     faustus=9,gerald=6,rhodes=6,malik=7,connor=8,oni=12,ignus=13,princess=21,
 }
+-- The first two columns are the game's walk speed and our combat pace.
+-- Credit only damage actually dealt. Never add XP for mere travel time.
+local front={
+    hero_gerald  ={55,75,1.55,.76},
+    hero_rhodes  ={40,64,1.65,.82},
+    hero_connor  ={70,84,1.35,.83},
+    hero_malik   ={60,75,1.45,.84},
+    hero_oni     ={70,88,1.25,.86},
+    hero_ignus   ={70,85,1.25,.88},
+    hero_princess={60,76,1.30,.86},
+}
+function M.rate(e)
+    local f=front[e.template_name]
+    return f and f[3] or 1
+end
 local function goal(R,e,v)
     if not R.budget or not e or not v then return end
     if v.target then return v.target end
     local stats=package.loaded["data.balance.balance"]
     local spec=stats and stats.heroes and stats.heroes[e.template_name]
     local a=spec and (spec.basic_ranged or spec.basic_attack or spec.basic_melee)
-    local lvl=e.hero.level or 1
+    -- Same benchmark for a rookie and a fully trained copy of this hero.
+    -- Permanent abilities, level-ups and smarter play can outperform it.
+    local lvl=4
     local dps=11
     if a and a.damage_min and a.damage_max then
         local lo,hi=tonumber(at(a.damage_min,lvl)),tonumber(at(a.damage_max,lvl))
@@ -119,9 +154,10 @@ local function goal(R,e,v)
     local share=.176*pace*math.sqrt(2/max(2,R.party or 2))
     local waves=math.ceil(R.waves*.80)
     local cap=waves*min(31,output)*48
-    local target=min(R.budget.hp*share,cap)
+    local f=front[e.template_name]
+    local target=min(R.budget.hp*share,cap)*(f and f[4] or (name=="bolin" and .735 or .77))
     v.target=max(100,math.ceil(target*(R.fastRanks and .36 or 1)))
-    R.pack.trace.event(R,e,"xp-goal",nil,"damage="..v.target.." heroes="..(R.party or 1))
+    R.pack.trace.event(R,e,"xp-goal",nil,"xp="..v.target.." rate="..M.rate(e).." heroes="..(R.party or 1))
     return v.target
 end
 local function schedule(R,st)
@@ -148,7 +184,7 @@ local function limits(R,rank,e,v)
     return math.ceil(thresholds[rank]*(target and target/thresholds[5] or scale)-1e-8),gate
 end
 local function advance(R,e,v)
-    while v.rank<5 do
+    while v.rank<M.maxRank do
         local cost,gate=limits(R,v.rank+1,e,v)
         if v.xp<cost or (R.wave or 0)<gate then break end
         v.rank=v.rank+1
@@ -176,7 +212,11 @@ local function attacks(e,v)
         end
         for _,id in ipairs({"antler_slam","stampede"}) do
             local a=e[id]
-            if type(a)=="table" and not a.disabled then field(v,a,"cooldown",1-v.hasteSkill,1.5) end
+            if type(a)=="table" and not a.disabled then
+                field(v,a,"cooldown",1-v.hasteSkill,1.5)
+                field(v,a,"cooldown_min",1-v.hasteSkill,1.5)
+                field(v,a,"cooldown_max",1-v.hasteSkill,1.5)
+            end
         end
     end
     for _,key in ipairs({"ranged","melee","timed_attacks"}) do
@@ -200,6 +240,10 @@ local function attacks(e,v)
                     elseif type(cd)=="number" and cd>=2 and cd<=45
                         and not a.shared_cooldown and not a.instakill then
                         field(v,a,"cooldown",1-v.hasteSkill,1.5)
+                        if e.template_name=="hero_osnir" then
+                            field(v,a,"cooldown_min",1-v.hasteSkill,1.5)
+                            field(v,a,"cooldown_max",1-v.hasteSkill,1.5)
+                        end
                         if key~="melee" and type(a.max_range)=="number" and a.max_range>=70 and a.max_range<=450 then
                             field(v,a,"max_range",1+v.castRange)
                         end
@@ -221,7 +265,7 @@ local function roster(R,e)
     -- entity's modifiers, HP, animation state or recent attack timestamps.
     local prior=R.fallen[e.template_name]
     if prior and prior.dead and not e.health.dead then
-        v.target,v.defense=prior.target,prior.defense
+        v.target,v.defense,v.finish,v.training=prior.target,prior.defense,prior.finish,prior.training
         v.rank,v.xp,v.done,v.taken,v.kills=prior.rank,prior.xp,prior.done,prior.taken,prior.kills
         v.healed,v.peak,v.deaths=prior.healed,prior.peak,prior.deaths
         R.fallen[e.template_name]=nil
@@ -235,6 +279,16 @@ local function attributes(R,e,v)
     local wall=e.template_name=="hero_malik"
     if v.last~=v.rank or not v.dmg then values(e,v) end
     local factor=v.dmg
+    local f=front[e.template_name]
+    if (f or v.move>0) and e.motion and not (R.steps and R.steps[e]) then
+        v.fields=v.fields or setmetatable({},{__mode="k"})
+        local r=v.fields[e.motion]
+        local current=e.motion.max_speed
+        -- While another effect owns the speed (slow, dash, etc.) leave it alone.
+        if not f or current==f[1] or (r and r.max_speed and current==r.max_speed.out) then
+            field(v,e.motion,"max_speed",(f and f[2]/f[1] or 1)*(1+v.move))
+        end
+    end
     if v.last~=v.rank or v.level~=e.hero.level or (R.battle.tick_ts>=(v.refresh or 0)) then
         attacks(e,v)
         v.refresh=R.battle.tick_ts+.35
@@ -307,7 +361,9 @@ local function resolve(R,st,d)
         v.attacker,v.hit=source,now
         if source.ranged then v.volley=now end
         -- Defensive credit remains secondary and cannot be farmed by idling.
-        local credit=min(amount*.20,max(0,v.done*.25-(v.defense or 0)))
+        local holding=target.soldier and target.soldier.target_id==source.id
+            and front[target.template_name]
+        local credit=min(amount*(holding and .4 or .20),max(0,v.done*(holding and .5 or .25)-(v.defense or 0)))
         v.defense=(v.defense or 0)+credit
         award(R,target,v,credit)
         trace.event(R,target,"hurt",source,"loss="..amount)
@@ -322,7 +378,14 @@ local function resolve(R,st,d)
         if v.lastTarget and v.lastTarget~=target.id and now-v.attack<.65 then v.group=now end
         v.lastTarget,v.attack,v.distance=target.id,now,dist
         if kill then v.kill=now end
-        award(R,owner,v,amount)
+        -- Scale last-hit XP by actual contribution to the killing blow.
+        -- A one-HP cleanup is worth at most one extra point. Never inflate DPS.
+        local bonus=kill and min(36,amount,math.ceil(target.health.hp_max*.055)) or 0
+        v.finish=(v.finish or 0)+bonus
+        local training=floor(v.done*(M.rate(owner)-1)+1e-7)
+        local extra=training-(v.training or 0)
+        v.training=training
+        award(R,owner,v,amount+bonus+extra)
         if kill or now>=(v.nextLog or 0) then
             trace.event(R,owner,kill and "kill" or "hit",target,string.format("dealt=%d d=%d",amount,dist))
             v.nextLog=now+.65
@@ -455,8 +518,8 @@ function M.tick(R,st)
             end
             v.dead=e.health.dead
             if st.tick_ts>=v.report then
-                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d maxhp=%d healed=%d peak=%.1f deaths=%d",
-                    v.rank,v.xp,v.kills,v.done,v.taken,e.health.hp_max,v.healed or 0,v.peak or 0,v.deaths or 0))
+                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d maxhp=%d healed=%d peak=%.1f deaths=%d finishXP=%d defenseXP=%d meleeXP=%d",
+                    v.rank,v.xp,v.kills,v.done,v.taken,e.health.hp_max,v.healed or 0,v.peak or 0,v.deaths or 0,v.finish or 0,v.defense or 0,v.training or 0))
                 v.report=st.tick_ts+15
             end
         end
@@ -466,7 +529,7 @@ end
 function M.progress(R,e)
     local v=R.roster[e]
     if not v then return end
-    if v.rank>=5 then return 5,0 end
+    if v.rank>=M.maxRank then return M.maxRank,0 end
     local base=v.rank==0 and 0 or limits(R,v.rank,e,v)
     local cost,gate=limits(R,v.rank+1,e,v)
     local frac=max(0,(v.xp-base)/max(1,cost-base))

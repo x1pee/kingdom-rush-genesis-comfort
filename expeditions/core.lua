@@ -1,4 +1,4 @@
-local R={pack={},failed={},version="0.9.5"}
+local R={pack={},failed={},version="0.9.6"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""

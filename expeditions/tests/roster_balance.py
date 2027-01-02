@@ -94,9 +94,13 @@ local function friendly(path,name,level,hp,role,spec)
         local wall=name=="hero_malik"
         local prevHP,prevDMG=0,0
         local cap=({hero_bolin={90,55},hero_illiana={67,43},hero_zefira={74,40},hero_myriath={69,47},hero_osnir={52,45},hero_ashbite={65,42},hero_drakkan={55,49},hero_faustus={59,36},hero_gerald={82,31},hero_rhodes={70,34},hero_malik={80,45},hero_connor={54,51},hero_oni={52,56},hero_ignus={59,45},hero_princess={64,42}})[name] or {56,35}
-        for rank=0,5 do
+        for rank=0,10 do
             v.rank=rank V.tick(R,st)
             local target=math.floor(hp*(1+(wall and .45 or 0)+cap[1]/100)+.50000001)
+            if rank>5 then
+                local extra=rank-5
+                target=math.floor(hp*(1+(wall and .45 or 0)+cap[1]/100+extra*.06+(extra>=4 and .24 or 0)+(extra==5 and .18 or 0))+.50000001)
+            end
             local actual=e.health.hp_max
             if rank>0 then
                 assert(actual>=prevHP+math.floor(hp*.05),path.." weak health rank")
@@ -215,7 +219,7 @@ local function scan(p,t)
 end
 for _,category in ipairs({"heroes","towers","specials","powers","kr1_mode"}) do scan(category,stats[category]) end
 print("HP inventory",variants,"hero levels",ranks,"rank states",units,"ally variants",tiers,"hostile tiers",fights,"stress cases",worst,"max seconds")
-assert(variants==157 and ranks==942 and hosts==84 and tiers==336 and fights==1344 and units==69)
+assert(variants==157 and ranks==1727 and hosts==84 and tiers==336 and fights==1344 and units==69)
 return table.concat(report,"\n")
 """
 data=run(args.game,setup+checks,[("balance","kr6/data/balance/balance.lua")])

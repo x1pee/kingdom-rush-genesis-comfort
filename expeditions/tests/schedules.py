@@ -47,7 +47,8 @@ for _,row in ipairs(schedules) do
             V.tick(R,st)
             while #waves<R.roster[e].rank do waves[#waves+1]=i end
         end
-        assert(#waves==5 and waves[5]==(gold>=5000 and 1 or math.ceil(n*.8-1e-8)))
+        assert(#waves==10 and waves[5]==(gold>=5000 and 1 or math.ceil(n*.8-1e-8)))
+        assert(waves[10]==(gold>=5000 and 1 or math.ceil(n*.97-1e-8)))
         lines[#lines+1]=table.concat({level,mode,tier,gold,n,unpack(waves)},";")
     end
 end
@@ -60,5 +61,5 @@ print("Campaign wave counts",sorted(set(n for _,mode,_,n in data if mode=="campa
 if args.report:
     with args.report.open("w",encoding="utf-8-sig",newline="") as f:
         writer=csv.writer(f,delimiter=";")
-        writer.writerow(["Карта","Режим","Сложность","Стартовое золото","Волн по расписанию","I","II","III","IV","V"])
+        writer.writerow(["Карта","Режим","Сложность","Стартовое золото","Волн по расписанию","I","II","III","IV","V","VI","VII","VIII","IX","X"])
         writer.writerows(rows)

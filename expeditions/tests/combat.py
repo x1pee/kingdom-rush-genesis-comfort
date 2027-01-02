@@ -50,14 +50,14 @@ M.start(R,st)
 assert(#sim.systems_on_update==3,"observer duplicated")
 for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,1,st)end
 M.tick(R,st)
-assert(R.roster[e].xp==25 and f.health.hp==85 and e.unit.damage_factor==.8)
+assert(R.roster[e].xp==38 and f.health.hp==85 and e.unit.damage_factor==.8)
 recovery.tick(R,st,1/30)
 -- Simulate native heal before the next engine hit. Test a real lethal deadline.
 f.health.hp=110
 st.damage_queue={{source_id=1,target_id=2,value=75,damage_type=1,damage_result=0}}
 st.tick_ts=2
 for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,2,st)end
-assert(f.health.hp==82 and R.roster[e].xp==50,"pre-damage clamp and credit")
+assert(f.health.hp==82 and R.roster[e].xp==77,"pre-damage clamp and credit")
 recovery.tick(R,st,1/30)
 assert(f.health.hp==82 and R.recovery[f].spent==22,"one payment only")
 R.recovery[f].allowance=0
@@ -78,16 +78,16 @@ assert(#sim.systems_on_update==3 and not R.roster[e],"lost observers on retry")
 recovery.start(R)
 for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,0,st)end
 M.tick(R,st)
-assert(R.roster[e].xp==25 and R.roster[e].done==25,"fresh strike after retry")
+assert(R.roster[e].xp==38 and R.roster[e].done==25,"fresh strike after retry")
 -- A later simulation reset must preserve this battle's totals.
 sim.systems_on_update={systems.health}
 M.tick(R,st)
-assert(#sim.systems_on_update==3 and R.roster[e].xp==25,"late registration")
+assert(#sim.systems_on_update==3 and R.roster[e].xp==38,"late registration")
 e.health.immune_to=0 e.health.last_damage_types=0 e.health.spiked_armor=0
 st.damage_queue={{source_id=2,target_id=1,value=75,damage_type=1,damage_result=0}}
 st.tick_ts=1
 for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,1,st)end
 M.tick(R,st)
-assert(R.roster[e].taken==25 and R.roster[e].xp==30 and not next(R.failed),"damage after retry")
+assert(R.roster[e].taken==25 and R.roster[e].xp==43 and not next(R.failed),"damage after retry")
 return "Native health dispatch, lethal hit, reused store, rebind and two-way XP OK"''',[("sys","all/systems.lua"),("simulator","lib/klove/simulation.lua")]))
 test()

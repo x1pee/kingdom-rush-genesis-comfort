@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.9.5
+# Genesis Expeditions 0.9.6
 
 Balance update for Kingdom Rush Genesis 3.00.018 on Windows. The campaign uses the original roster, towers, spells, upgrades and menus. The wave adjustments, Comfort controls and lower hero panel remain. No extra menus or hotbar are required.
 
 ## Install on Windows
 
-Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.5.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
+Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.6.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
 
 * **Normal game shortcut** — follow the [profile instructions](../README.md#installation) with `expeditions/build/GenesisComfort.lua`. This replaces the previous custom script in the active game profile. Keep your save slots and settings.
 * **Expeditions shortcuts** — open PowerShell in the extracted `expeditions` folder and run the command below with your game directory. This installer updates separate profiles only. Existing profiles keep their saves. New profiles start with copies of available slots. If you play both ways, update both installations.
@@ -23,7 +23,23 @@ The team planner draws on [OpenHyperAI base defense](https://github.com/forest0x
 
 ## Veterancy
 
-Inspired by [Forged Alliance Forever](https://www.faforever.com/scfa-vs-faf), heroes earn credit from applied damage even if someone else finishes the target. A point of applied damage gives one XP. Incoming damage adds 20% credit up to a quarter of damage dealt. The budget uses scheduled enemy HP through the final promotion gate for the current difficulty, party size and a hero's starting attack profile, with estimated contributions from skills, summons and tanking. Missing schedule data falls back to wave-scaled costs. A fifteen-wave battle opens ranks on waves 1, 3, 6, 9 and 12. Shorter and longer battles scale the costs and gates. A start of at least 5000 gold skips wave gates and costs 36% of normal XP. Damage, reserve HP, attack rate, reach, recovery and eligible skill timers use per-hero curves. The five small marks below the selected hero's health show progress. The next battle starts fresh.
+Inspired by [Forged Alliance Forever](https://www.faforever.com/scfa-vs-faf), heroes earn credit for actual damage even if someone else finishes the target. An applied point is worth one XP before melee credit. Finishing a target adds up to 36 XP, capped by both the final hit and 5.5% of maximum HP rounded up. Incoming damage earns 20% credit up to a quarter of damage dealt. A melee hero blocking the attacker earns 40% up to half of damage dealt. Walking earns nothing. XP bonuses never enter the damage meter.
+
+| Hero | Base movement | XP per damage |
+|---|---:|---:|
+| Gerald | 55 → 75 | 1.55 |
+| Rhodes | 40 → 64 | 1.65 |
+| Connor | 70 → 84 | 1.35 |
+| Malik | 60 → 75 | 1.45 |
+| Oni | 70 → 88 | 1.25 |
+| Ignus | 70 → 85 | 1.25 |
+| Princess | 60 → 76 | 1.30 |
+
+The rank V budget uses scheduled HP through 80% of the waves, difficulty, party size and each hero's fixed level-four attack profile. Permanent upgrades can help reach higher ranks without raising their price. Missing schedule data falls back to wave-scaled costs. A start of at least 5000 gold skips wave gates and costs 36% of normal XP.
+
+The health bar shows five gold and five blue segments. In a fifteen-wave battle the earliest promotions fall on waves 1, 3, 6, 9, 12, 13, 13, 14, 14 and 15. Credit carries forward until the wave gate opens. Rank VI improves eligible skill recovery and situational healing. VII adds movement and reach, VIII improves basic attack timing, IX boosts endurance and X amplifies the full set. Ranks VIII and X need about 1.70 and 2.39 times the rank V budget. Each new battle starts fresh.
+
+Melee heroes intercept moving enemies and can shift the line after landing a hit when two unblocked runners slip past. Gerald holds through lethal pressure only with his learned, available death save or when guarding the last exit. The game controls the actual revival and cooldown. Manual orders retain priority.
 
 ## Local battle journal
 

@@ -150,6 +150,7 @@ local function recover_frames(e,s,R,now)
     if not impact or now-sp.ts<impact+.025 or type(a.ts)~="number" or a.ts<sp.ts-.09 then return end
     if shot and (not a.bullet or ranged.template_name~=a.bullet) then return end
     local frames=shot and 3 or 2
+    if record and record.rank>=8 then frames=frames+(record.rank==10 and 2 or 1) end
     sp.ts=sp.ts-frames/(FPS or 30)
     s.trimmed=sp.ts
     if R.trace then R.pack.trace.event(R,e,"short-recovery",nil,"frames="..frames) end
@@ -521,7 +522,7 @@ end
 -- Only commit to legal destinations. Block along the path, not behind a runner.
 local function redeploy(e,s,p,j,enemies,now)
     local f=j.f
-    local aim=j.point
+    local aim=not p.reach and s.R.pack.director.intercept(e,j) or j.point
     local keep=not j.guard and p.reach and p.reach*p.band or 0
     local dx,dy=e.pos.x-aim.x,(e.pos.y-aim.y)/.7
     local length=max(.01,sqrt(dx*dx+dy*dy))
@@ -543,9 +544,10 @@ local function redeploy(e,s,p,j,enemies,now)
         end
         table.sort(candidates,function(a,b)return a.cost<b.cost end)
     else
-        for _,pos in ipairs({aim,f.pos,V.v(aim.x+14,aim.y),V.v(aim.x-14,aim.y),
+        local close=close_point(e,f,21)
+        for _,pos in ipairs({aim,close,f.pos,V.v(aim.x+14,aim.y),V.v(aim.x-14,aim.y),
             V.v(aim.x,aim.y+10),V.v(aim.x,aim.y-10)}) do
-            if j.guard or not lethal_at(e,pos,enemies) then candidates[#candidates+1]={pos=pos} end
+            if j.guard or s.fearless or not lethal_at(e,pos,enemies) then candidates[#candidates+1]={pos=pos} end
         end
     end
     for _,q in ipairs(candidates) do
@@ -553,6 +555,7 @@ local function redeploy(e,s,p,j,enemies,now)
         local route=path(e,e.pos,q.pos,true)
         if route and move(e,s,q.pos,now,route) then
             s.home,s.transfer,s.failed=point(q.pos),f,nil
+            s.trackAt=now+.65
             s.return_at,s.regroup,s.dive=nil,nil,nil
             return true
         end
@@ -577,6 +580,17 @@ local function redeploy(e,s,p,j,enemies,now)
     return false
 end
 
+-- Gerald's death handler tests slot 3 with a strict elapsed > cooldown.
+-- It owns the revival, knockback, healing and clock. Never synthesize a proc.
+local function relic_ready(e,now)
+    if e.template_name~="hero_gerald" then return false end
+    local skill=e.hero.skills and e.hero.skills.skill_c
+    local a=e.timed_attacks and e.timed_attacks.list and e.timed_attacks.list[3]
+    if not skill or skill.disabled or not a or a.disabled then return false end
+    local level=tonumber(skill.level)
+    if level and level<=0 or not level and a.disabled~=false then return false end
+    return type(a.ts)=="number" and type(a.cooldown)=="number" and a.cooldown>0 and now-a.ts>a.cooldown
+end
 local function plan(e,p,game,R,enemies,now)
     local rally=e.nav_rally
     local shot=basic(e.ranged and e.ranged.attacks)
@@ -594,6 +608,7 @@ local function plan(e,p,game,R,enemies,now)
         s.last=point(rally.center)
         s.busy=0
         s.automatic,s.victim,s.lock,s.intercept,s.next_hit=nil,nil,nil,nil,nil
+        s.transfer,s.trackAt,s.cutUntil=nil,nil,nil
         s.stamps,s.reserved,s.regroup={},{},nil
         s.wait=now
         s.manual,s.dive,s.return_at,s.strike,s.healing,s.breakAt=nil,nil,nil,nil,nil,nil
@@ -624,8 +639,13 @@ local function plan(e,p,game,R,enemies,now)
     local job=R.jobs[e]
     local berserker=p.style=="risk"
     local parry=berserker and e.dodge and (e.dodge.active or e.dodge.counter_attack_pending)
+    local fearless=relic_ready(e,now)
+    s.fearless=fearless
+    if fearless then
+        s.healing,s.return_at,s.regroup,s.breakAt=nil,nil,nil,nil
+    end
     local winding=now<s.busy or casting(e,now,s)
-    if R.pack.strike and not (job and job.guard) and not parry and not (berserker and winding) and not rally.new and e.motion.arrived~=false
+    if R.pack.strike and not fearless and not (job and job.guard) and not parry and not (berserker and winding) and not rally.new and e.motion.arrived~=false
         and not e.in_cinematic then
         local threat,radius,remaining=R.pack.strike.danger(R,e,now)
         if threat and not (s.dodgeUntil and now<s.dodgeUntil)
@@ -664,6 +684,7 @@ local function plan(e,p,game,R,enemies,now)
     end
     local f,d,near,pack=threats(e,enemies,not p.reach)
     local blocked=e.soldier and game.store.entities[e.soldier.target_id]
+    if not p.reach and alive(blocked) and gap(e.pos,blocked.pos)>95 then blocked=nil end
     if not p.reach and alive(blocked) and blocked.enemy and ground(blocked) then
         f,d=blocked,gap(e.pos,blocked.pos)
     end
@@ -685,7 +706,7 @@ local function plan(e,p,game,R,enemies,now)
     local rallyWall=e.template_name=="hero_malik" and (f or j) and not lethal
         and not lethal_at(e,s.home,enemies) and not marked and shooters<2
         and s.breakAt and now-s.breakAt>=2.4 and burst==0
-    if rallyWall then critical=false end
+    if rallyWall or fearless then critical=false end
     if berserker and alive(blocked) and not lethal then
         if parry then s.reason="counter" return end
         -- Hold through light pressure. Leave on a burst, a real health
@@ -697,7 +718,28 @@ local function plan(e,p,game,R,enemies,now)
     end
     if walking then
         s.reason="moving"
-        if s.transfer and (not alive(s.transfer) or j and j.urgent and j.f~=s.transfer
+        if not critical and s.cutUntil and now<s.cutUntil and alive(s.transfer)
+            and gap(e.pos,s.transfer.pos)>36 then return end
+        -- Check for contact before following a stale intercept to the rim.
+        -- End only the automated rally so the native soldier can block.
+        if not p.reach and s.transfer and not critical and f and d<=36 and
+            R.pack.director.blockable(f) and not alive(blocked) then
+            s.home,s.transfer,s.reason=point(e.pos),nil,"contact"
+            cancel_approach(e,s,now)
+            return
+        end
+        if not p.reach and s.transfer and j and not critical and now>=(s.trackAt or 0) and
+            not alive(blocked) and not s.return_at then
+            s.trackAt=now+.65
+            local intercept=R.pack.director.intercept(e,j)
+            local fresher=j.f==s.transfer and gap(intercept,s.last)>65
+            local nearer=j.f~=s.transfer and gap(e.pos,j.f.pos)+85<gap(e.pos,s.transfer.pos)
+            if (fresher or nearer) and gap(e.pos,intercept)>24 then
+                s.reason,s.foe="reposition",j.f
+                if redeploy(e,s,p,j,enemies,now) then return end
+            end
+        end
+        if s.transfer and (not alive(s.transfer) or j and j.urgent and j.f~=s.transfer and (p.reach or j.guard)
             or f and d<(p.reach and p.min+8 or 40) and f~=s.transfer
             or archer and (marked or shooters>1) and gap(s.last,archer.pos)<dist) then
             s.transfer=nil
@@ -730,7 +772,7 @@ local function plan(e,p,game,R,enemies,now)
         s.breakAt=nil
     end
     -- Homing projectiles already in flight still hit. Break the next volley.
-    if archer and not s.dive and (marked or shooters>1 or s.healing or burst>0 or s.strike and s.strike<=now) then
+    if archer and not fearless and not s.dive and (marked or shooters>1 or s.healing or burst>0 or s.strike and s.strike<=now) then
         local released=s.strike and now>=s.strike
         local dangerous=marked or shooters>1 or s.healing or burst>0
         if not p.reach and not s.healing and not blocked and shooters==1 and hp>p.resume then
@@ -768,6 +810,20 @@ local function plan(e,p,game,R,enemies,now)
         end
         return
     end
+    local record=R.roster and R.roster[e]
+    if not p.reach and alive(blocked) and blocked.enemy and not walking and not winding and
+        (fearless or hp>p.resume) and now>=(s.cutAt or 0) and record and record.close and
+        record.lastTarget==blocked.id and now-record.close<1.1 then
+        local pass=R.pack.director.cutoff(R,e,blocked)
+        if pass and redeploy(e,s,p,pass,enemies,now) then
+            s.cutAt,s.cutUntil,s.reason,s.foe=now+3.5,now+1.1,"cut-off",pass.f
+            return
+        end
+    end
+    if fearless and alive(blocked) and blocked.enemy then
+        s.reason,s.foe="relic-hold",blocked
+        return
+    end
     if abort and f and d<100 then
         s.dive,s.victim,s.lock=nil,nil,now+3
         if not back(e,s,f,enemies,now,117,146) then cancel_approach(e,s,now) end
@@ -777,11 +833,16 @@ local function plan(e,p,game,R,enemies,now)
 
     if p.style=="gunner" and d>=(p.reach or 200) and d<=360 and cast_window(e,s,now,pack,d,enemies) then return end
     if s.evaded and now<s.evaded and not (j and j.urgent) and d>(p.reach or 52) then return end
+    if s.return_at and now>=s.return_at and d>90 then s.return_at=nil end
+    local press=not p.reach and j and gap(e.pos,j.f.pos)>38
+        and not (s.regroup and gap(e.pos,s.home)>18 and gap(s.home,j.f.pos)<d and d<240)
     if j and not s.dive and not s.return_at and not alive(blocked) and
-        (d>(p.reach or 60) or j.urgent and gap(e.pos,j.f.pos)>(p.reach or 75) and not j.cover) then
-        s.reason,s.foe=j.cover and "support" or "rotate",j.f
+        (press or p.reach and (d>p.reach or j.urgent and gap(e.pos,j.f.pos)>p.reach and not j.cover)) then
+        s.reason,s.foe=j.cover and "support" or not p.reach and "advance" or "rotate",j.f
+        if fearless then s.reason="relic-charge" end
         if redeploy(e,s,p,j,enemies,now) then return end
     end
+    if fearless and d<=38 then s.reason="relic-hold" return end
     if d>max(240,p.reach or 0) then
         s.dive,s.return_at=nil,nil
         if gap(e.pos,s.home)>22 and risk(s.home,enemies,nil)==0 and not lethal_at(e,s.home,enemies) then

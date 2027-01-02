@@ -99,7 +99,7 @@ function M.draw(R,bar,gui,g,font,e,ru)
     if d.rank then
         local rank,fraction,wave,cost=R.pack.service.progress(R,e)
         local v=R.roster[e]
-        lines[#lines+1]=(ru and "Ветеранство " or "Veterancy ")..rank.."/5"
+        lines[#lines+1]=(ru and "Ветеранство " or "Veterancy ")..rank.."/"..R.pack.service.maxRank
         if cost then
             lines[#lines+1]=(ru and "Опыт " or "XP ")..math.floor(v.xp).."/"..cost
                 ..(wave>0 and ((ru and " · с волны " or " · wave ")..wave) or "")
@@ -107,6 +107,13 @@ function M.draw(R,bar,gui,g,font,e,ru)
         lines[#lines+1]=(ru and "ОЗ " or "HP ")..(e.health.hp_max-d.bonus).." + "..d.bonus
             ..(ru and "   Урон ×" or "   Damage ×")..num(v.dmg or 1,ru,2)
         lines[#lines+1]=(ru and "Перезарядка умений до −" or "Skill cooldown up to −")..pct(v.hasteSkill or 0,ru)
+        if R.pack.service.rate(e)>1 then
+            lines[#lines+1]=(ru and "Опыт за урон ×" or "Damage XP ×")..num(R.pack.service.rate(e),ru,2)
+        end
+        if rank>=6 then
+            lines[#lines+1]=(ru and "Лечение приёма ×" or "Situational healing ×")..num(v.signature,ru,2)
+                ..(rank>=7 and ((ru and "   Ход +" or "   Move +")..pct(v.move,ru)) or "")
+        end
     end
     if d.cd then
         lines[#lines+1]=(ru and "Атака каждые " or "Attack every ")..num(d.cd,ru,2)..(ru and " с" or " s")

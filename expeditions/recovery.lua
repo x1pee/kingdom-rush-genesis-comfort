@@ -118,7 +118,7 @@ local function personal(e,v,now)
         if group or active(v.kill,now,1.5) then extra=1+.28*b end
     end
     -- Do not multiply temporary combat sustain by the separate rest bonus.
-    return factor,extra
+    return factor,extra*(v.signature or 1)
 end
 -- The UI's A slot corresponds to the soldier's B power in Genesis 3.00.018.
 function M.strings()
@@ -512,14 +512,14 @@ function M.draw(g,font,e,ru)
     if current and current.roster and current.roster[e] and g.rectangle then
         local rank,fraction=current.pack.service.progress(current,e)
         if rank then
-            for i=1,5 do
-                local left=64+(i-1)*21
+            for i=1,10 do
+                local left=64+(i-1)*10.5
                 g.setColor(25,18,14,230)
-                g.rectangle("fill",left,53.8,19.5,2.4)
+                g.rectangle("fill",left,53.8,9.5,2.4)
                 local filled=i<=rank and 1 or i==rank+1 and fraction or 0
                 if filled>0 then
-                    g.setColor(255,199,74,255)
-                    g.rectangle("fill",left+.5,54.1,18.5*filled,1.8)
+                    if i>5 then g.setColor(110,228,255,255) else g.setColor(255,199,74,255) end
+                    g.rectangle("fill",left+.5,54.1,8.5*filled,1.8)
                 end
             end
         end

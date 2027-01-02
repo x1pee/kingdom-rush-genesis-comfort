@@ -17,6 +17,7 @@ local function blockable(f)
     return not (flag(v.flags,F_FLYING) or flag(v.flags,F_CLIFF) or flag(v.bans,F_BLOCK)
         or f.enemy.can_be_blocked==false or f.enemy.max_blockers==0)
 end
+M.blockable=blockable
 local function shooter(f)
     if not fit(f) then return end
     for _,a in ipairs(f.ranged and f.ranged.attacks or {}) do
@@ -38,7 +39,8 @@ local function lane(P,f)
     local dist=left*stride
     local ahead=math.ceil(min(60,dist*.55,speed*1.25)/stride)
     local target=path[min(#path,n.ni+ahead)] or f.pos
-    return {f=f,point=target,dist=dist,eta=dist/speed,urgent=dist<max(125,min(210,speed*3.3)),
+    return {f=f,point=target,dist=dist,eta=dist/speed,path=path,node=n.ni,finish=finish,stride=stride,speed=speed,
+        urgent=dist<max(125,min(210,speed*3.3)),
         ground=blockable(f),pi=n.pi}
 end
 local function holding(e,f)
@@ -60,6 +62,22 @@ local function cover(job,soldiers,taken,now)
         end
     end
 end
+-- Estimate a meeting point on the actual path. Aim farther ahead on long
+-- approaches, then converge. A stopped enemy needs a contact, not a lead.
+function M.intercept(e,j)
+    local f=j.f
+    if not j.path or not f.motion or f.unit and f.unit.is_stunned or
+        f.enemy.blockers and next(f.enemy.blockers) then return f.pos end
+    local speed=max(25,tonumber(e.motion.max_speed) or 60)
+    local pos=f.pos
+    local t=min(6,gap(e.pos,pos)/speed)
+    for i=1,3 do
+        local n=min(j.finish,j.node+math.ceil(t*j.speed/j.stride))
+        pos=j.path[max(n,j.node)] or f.pos
+        t=.5*(t+min(6,gap(e.pos,pos)/speed))
+    end
+    return pos
+end
 local function better(a,b)
     if a.eta==b.eta then return a.f.id<b.f.id end
     return a.eta<b.eta
@@ -67,6 +85,7 @@ end
 function M.assign(R,game,heroes,enemies,states,now)
     local jobs,lanes,soldiers,shots,arrows,free,used={},{},{},{},{},{},{}
     local old=R.jobs or {}
+    local fieldTarget=false
     local released={}
     if not R.seenMissiles then R.seenMissiles=setmetatable({},{__mode="k"}) end
     local P=package.loaded.path_db
@@ -94,7 +113,14 @@ function M.assign(R,game,heroes,enemies,states,now)
         local a=shooter(f)
         if a then shots[#shots+1]={f=f,a=a} end
         local ok,job=pcall(lane,P,f)
-        if ok and job then lanes[#lanes+1]=job end
+        if not (ok and job) and blockable(f) then
+            -- Summons and stopped combatants can have no current path node.
+            job={f=f,point=f.pos,dist=math.huge,eta=math.huge,ground=true,pi=0}
+        end
+        if type(job)=="table" then
+            if job.ground and not job.urgent then fieldTarget=true end
+            lanes[#lanes+1]=job
+        end
     end
     table.sort(lanes,better)
     table.sort(heroes,function(a,b)return a.id<b.id end)
@@ -113,11 +139,13 @@ function M.assign(R,game,heroes,enemies,states,now)
                             -e.health.hp/e.health.hp_max-(e.health.armor or 0)
                         if holding(e,j.f) then score=score-10 end
                         if old[e] and old[e].guard and old[e].f==j.f then score=score-.75 end
-                        if score<cost then best,cost=e,score end
+                        -- Don't abandon a fight for a leak we cannot reach.
+                        local plausible=eta<=j.eta+.85 or gap(e.pos,j.f.pos)<70 or holding(e,j.f)
+                        if (plausible or not fieldTarget) and score<cost then best,cost=e,score end
                     end
                 end
                 if best then
-                    jobs[best]={guard=true,f=j.f,point=j.point,dist=j.dist,urgent=true}
+                    jobs[best]=setmetatable({guard=true},{__index=j})
                     j.defender=best
                     free[best]=nil
                 end
@@ -131,10 +159,20 @@ function M.assign(R,game,heroes,enemies,states,now)
             local best,cost=nil,math.huge
             for _,j in ipairs(lanes) do
                 local s=states[e]
-                if (p.reach or j.ground) and not (s and s.failed==j.f and now<s.retry) then
+                if (p.reach and j.path or not p.reach and j.ground) and not (s and s.failed==j.f and now<s.retry) then
                     local score=gap(e.pos,j.point)+min(320,j.eta*11)+(load[j.pi] or 0)*210
                     if j.urgent then score=score-(j.cover and 160 or 460) end
                     if j.defender and not p.reach then score=score+210 end
+                    if not p.reach then
+                        local d=gap(e.pos,j.f.pos)
+                        local imminent=j.urgent and gap(e.pos,j.point)/max(25,tonumber(e.motion.max_speed) or 60)<=j.eta+.85
+                        if j.urgent and not imminent and fieldTarget then score=score+2400 end
+                        if holding(e,j.f) and d<90 then score=score-1600
+                        elseif d<55 then score=score-580
+                        elseif d<150 then score=score-185 end
+                        if j.f.enemy.blockers and next(j.f.enemy.blockers) and not holding(e,j.f) then score=score+80 end
+                        if s and s.transfer==j.f then score=score-100 end
+                    end
                     if old[e] and old[e].f==j.f then score=score-55 end
                     if score<cost then best,cost=j,score end
                 end
@@ -146,6 +184,24 @@ function M.assign(R,game,heroes,enemies,states,now)
         end
     end
     R.jobs,R.shooters,R.incoming,R.released=jobs,shots,arrows,released
+    R.lanes=lanes
+end
+-- After an actual strike, move the line down the same road only if several
+-- ground enemies slipped past. Do not trade a near kill for a lone decoy.
+function M.cutoff(R,e,foe)
+    local n=foe.nav_path
+    if not n or not n.ni or foe.health.hp<=foe.health.hp_max*.22 or foe.boss or foe.enemy.boss then return end
+    local first
+    for _,j in ipairs(R.lanes or {}) do
+        if j.ground and j.path and j.pi==n.pi and j.node>=n.ni+5 and not j.defender and not j.cover
+            and not (j.f.enemy.blockers and next(j.f.enemy.blockers)) and fit(j.f) then
+            local d=gap(e.pos,j.f.pos)
+            if d>40 and d<135 and gap(e.pos,M.intercept(e,j))<210 then
+                if first then return first end
+                first=j
+            end
+        end
+    end
 end
 function M.exposed(e,R,now)
     local chosen,dist,outer,score,count=nil,0,0,-1,0

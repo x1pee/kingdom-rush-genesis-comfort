@@ -4,7 +4,7 @@ A Lua mod for the Windows version of Kingdom Rush 6 Genesis. Targets v3.00.018 o
 
 ## Hero movement and recovery
 
-[Download Expeditions 0.9.5 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.5.zip) · [Install and play](expeditions/README.md)
+[Download Expeditions 0.9.6 for Windows](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.6.zip) · [Install and play](expeditions/README.md)
 
 Use `expeditions/build/GenesisComfort.lua` for automatic lane defense, attack timing, battle veterancy, recovery on the native health bar and local decision logs. The original tower roster has rank-specific ability timers. Tab toggles the damage leaders. Standalone maps have their own launch shortcuts. [Offline checks](expeditions/tests/hotfix.py) cover all 15 hero templates, movement under pressure, healing and display logic. In Expeditions, commands give a hero 3.5 seconds of manual priority. **S** cancels the command without changing that timer. Innate enemy regeneration and outside healing have separate limits. The root script provides just the standalone Comfort controls and video changes.
 
