@@ -25,16 +25,16 @@ local kits={
 local fallback={56,35,25,35,12,16,8,"guard"}
 local pace={
     swift={.24,.39,.61,.79,1}, guard={.34,.49,.65,.82,1},
-    caster={.16,.33,.62,.77,1},late={.10,.22,.38,.67,1},
+    caster={.21,.36,.63,.79,1},late={.14,.28,.44,.69,1},
 }
 local function values(e,v)
     local name=(e.template_name or ""):gsub("^hero_","")
     local k=kits[name] or fallback
     local rank=v.rank
     local growth=pace[k[8]][rank] or 0
-    local reserve=(k[8]=="guard" and pace.guard or pace.caster)[rank] or 0
-    local speed=(k[8]=="swift" and pace.swift or pace.late)[rank] or 0
-    local casting=({0,.14,.56,.67,1})[rank] or 0
+    local reserve=(k[8]=="guard" and pace.guard or k[8]=="swift" and pace.swift or pace.caster)[rank] or 0
+    local speed=(k[8]=="swift" and pace.swift or k[8]=="caster" and pace.caster or pace.late)[rank] or 0
+    local casting=({.12,.28,.56,.72,1})[rank] or 0
     local reach=({.24,.34,.50,.83,1})[rank] or 0
     v.hpPct=(name=="malik" and .45 or 0)+k[1]*reserve/100
     v.dmg=(.80+(.20+k[2]/100)*growth)*(name=="malik" and .75 or 1)
@@ -92,6 +92,13 @@ local function budget(R,st,W)
         R.pack.trace.event(R,nil,"budget",nil,string.format("units=%d hp=%d through=%d hpToGate=%d",count,total,goal,horizon))
     end
 end
+-- Estimated contributions per combat second outside the primary hit:
+-- area damage, summons, special attacks and defensive credit. Revisit
+-- these tuning coefficients from battle totals as more runs are available.
+local kitCredit={
+    bolin=10,illiana=8,zefira=9,myriath=8,osnir=10,ashbite=7,drakkan=9,
+    faustus=9,gerald=6,rhodes=6,malik=7,connor=8,oni=12,ignus=13,princess=21,
+}
 local function goal(R,e,v)
     if not R.budget or not e or not v then return end
     if v.target then return v.target end
@@ -106,10 +113,12 @@ local function goal(R,e,v)
     end
     -- A hero's sustainable share falls as more heroes compete for hits.
     -- Cap the estimate by plausible uptime, especially against large bosses.
-    local pace=max(.76,min(1.23,(dps/11)^.42))
-    local share=.079*pace*math.sqrt(2/max(2,R.party or 2))
+    local name=(e.template_name or ""):gsub("^hero_","")
+    local output=dps+(kitCredit[name] or 7)
+    local pace=max(.68,min(1.16,(output/22)^.72))
+    local share=.176*pace*math.sqrt(2/max(2,R.party or 2))
     local waves=math.ceil(R.waves*.80)
-    local cap=waves*(105+min(28,dps)*20)
+    local cap=waves*min(31,output)*48
     local target=min(R.budget.hp*share,cap)
     v.target=max(100,math.ceil(target*(R.fastRanks and .36 or 1)))
     R.pack.trace.event(R,e,"xp-goal",nil,"damage="..v.target.." heroes="..(R.party or 1))

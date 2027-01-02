@@ -7,6 +7,9 @@ function M.tick(R,st)
     R.shopCheck=st.tick_ts+.1
     local owned,offers={},{}
     for _,e in pairs(st.entities or {}) do
+        if R.pack and R.pack.cadence and e.powers and (e.tower or e.soldier) then
+            R.pack.cadence.apply(e)
+        end
         local t=e.tower
         if type(t)=="table" and e.powers and not e.pending_removal and not t.sell and not t.destroy
             and (tonumber(t.level) or 0)>=4 then

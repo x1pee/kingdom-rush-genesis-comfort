@@ -697,6 +697,25 @@ do
   st.entities={u} s=st step(.05)
   return u
  end
+ -- Replay native troll pulses and cap only external healing.
+ for id,values in pairs({troll_warrior={133,3,7.5},troll_champion={498,4,10},
+    troll_pathfinder={133,3,6.9},troll_crusher={1600,10,26.4},troll_chieftain={1500,8,19.2},
+    troll_warrior_landing={133,3,7.5},troll_champion_jumper_stage_09={498,4,10},troll_glider={80,0,.6}}) do
+    for _,fps in ipairs({30,200}) do
+        s=battle()
+        local e={id=1,template_name="enemy_"..id,enemy={},health={hp=38,hp_max=values[1]}}
+        s.entities={e}
+        for i=1,10*fps do
+            if i%(fps/2)==0 then e.health.hp=e.health.hp+values[2] end
+            step(1/fps)
+            assert(M.rate(e)==values[3],id.." wrong displayed rate")
+        end
+        assert(e.health.hp==38+math.floor(10*values[3]+.0001),id.." duplicate or missing HP "..e.health.hp)
+        assert(R.recovery[e].spent==0,id.." trait consumed a spell charge")
+        e.health.hp=e.health.hp_max step(.05)
+        assert(M.rate(e)==values[3] and R.recovery[e].spent>0,id.." external heal suppressed trait")
+    end
+ end
  local u=entry(4,200,100,false)
  u.health.hp=200 step(.1)
  assert(u.health.hp<=150 and u.health.hp>100,"stacked heals need a shared recipient limit")
@@ -861,7 +880,7 @@ do
  s.entities[5]=nil
  strike(5,13)
  local total,dps=meter.read(R,t)
- assert(total==120 and dps==12,"projectile attribution")
+ assert(total==120 and dps==120,"projectile attribution")
  t.tower.upgrade_to="tower_knights_4"
  s.entities[3]=nil
  t=tower(9,4,33)
@@ -881,7 +900,7 @@ do
  for i=11,13 do tower(i,1,30+i) strike(i,15+i) end
  A.tick(R,s)
  total,dps=meter.read(R,t)
- assert(total==130 and dps==0 and R.meter.top[1].unit==t and R.meter.top[2].unit==more and #R.meter.top==5,
+ assert(total==130 and math.abs(dps-130/1.36)<1e-5 and R.meter.top[1].unit==t and R.meter.top[2].unit==more and #R.meter.top==5,
      "Sort by damage, never by DPS")
  local win={size={x=1834,y=768},origin={x=5,y=8},screen_to_view=function(_,x,y)return x,y end}
  local picked
@@ -922,7 +941,35 @@ do
  local bar={size={x=390}}
  meter.tab(R,bar,graphics,font,t,true)
  meter.tab(R,bar,graphics,font,hero,true)
- assert(values["DPS  0,0"] and values["УРОН  130"] and values["УРОН  52"] and values["УРОН ЗА БОЙ"])
+ assert(values["DPS  95,6"] and values["УРОН  130"] and values["УРОН  52"] and values["УРОН ЗА БОЙ"])
+ local oldGraphics,oldFont=love.graphics,package.loaded["klove.font_db"]
+ local frames=0
+ fake.layer_gui={}
+ win.draw_child=function()end
+ win.draw=function(self)frames=frames+1 self:draw_child(fake.layer_gui) end
+ win._damage_table=nil
+ graphics.push=function()end graphics.pop=graphics.push graphics.origin=graphics.push
+ graphics.setScissor=graphics.push graphics.setShader=graphics.push
+ graphics.getDimensions=function()return 3440,1440 end
+ love.graphics=graphics
+ package.loaded["klove.font_db"]={f=function()return font end}
+ fake.locale_at_requirement="ru"
+ meter.bind(R,fake)
+ values={} win:draw()
+ assert(frames==1 and values["УРОН ЗА БОЙ"] and R.meter.painted==5,"board did not paint on the root")
+ assert(fake:keypressed("tab",false) and R.meter.hidden)
+ values={} win:draw()
+ assert(not next(values) and not meter.click(R,fake,3280,200,1,mouse))
+ assert(fake:keypressed("tab",true) and R.meter.hidden)
+ assert(fake:keypressed("tab",false) and not R.meter.hidden)
+ win:draw()
+ assert(values["УРОН ЗА БОЙ"] and meter.click(R,fake,3280,200,1,mouse))
+ love.graphics,package.loaded["klove.font_db"]=oldGraphics,oldFont
+ local _,activeDps,seconds=meter.read(R,t)
+ s.tick_ts=111
+ strike(9,30)
+ local _,after,elapsed=meter.read(R,t)
+ assert(math.abs(seconds-1.36)<1e-5 and math.abs(elapsed-2.36)<1e-5 and math.abs(after-160/2.36)<1e-5,"idle time diluted DPS")
  t.tower.sell=true
  s.entities[t.id]=nil
  local rebuilt=tower(14,1,33)
@@ -930,5 +977,25 @@ do
  assert(meter.read(R,rebuilt)==0 and R.meter.top[1].unit==more)
  s=battle()
  assert(#R.meter.top==0 and meter.read(R,t)==0)
- print("Battle damage, attribution, DPS expiry, upgrades, overkill, top five, selection and reset OK")
+ local freshHero=stage_pair("hero_bolin",510) step(.1)
+ assert(#R.meter.top==1 and R.meter.top[1].total==0 and not R.meter.hidden,"missing zero row")
+ local dalia=stage_pair("hero_princess",510)
+ dalia.health.hp,dalia.health.hp_max,dalia.hero.level=230,230,5
+ dalia.unit.damage_factor=1
+ step(.1)
+ local v=R.roster[dalia]
+ v.rank=1 step(.1)
+ assert(v.bonus==31 and dalia.health.hp_max==261 and v.dmg>.92 and v.haste>.05)
+ local reserveX,regenX
+ graphics.print=function(txt,x,y,_,sx)
+   if txt=="+31" then
+      assert(x>=117 and x+font:getWidth(txt)*sx<=137 and y>35 and y<52)
+      reserveX=x
+   elseif txt:find(",",1,true) and x<170 then regenX=x end
+ end
+ R.pack.panel.draw(R,bar,{selected_entity=dalia},graphics,font,dalia,true)
+ assert(reserveX and regenX and regenX>reserveX+18,"HP bonus collides with regeneration")
+ v.rank=5 step(.1)
+ assert(v.bonus==147 and dalia.health.hp_max==377 and math.abs(v.dmg-1.42)<.0001 and math.abs(v.haste-.27)<.0001)
+ print("Battle damage, attribution, active DPS, Tab, upgrades, overkill, top five, selection and reset OK")
 end

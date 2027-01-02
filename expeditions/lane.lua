@@ -40,7 +40,9 @@ local function road(x,y)
                     -- The stage 8 central spawn line crosses the lawn before
                     -- it joins the roads. It isn't a rally lane for defenders.
                     if dx*dx+dy*dy<=28*28 and (not active or active[p.pi]~=false)
-                        and not (M.stage==8 and p.pi==6 and p.x<415) then return true end
+                        and not (M.stage==8 and p.pi==6 and p.x<415)
+                        -- Jump entries and glider routes are not walkable lanes.
+                        and not (M.stage==9 and p.pi>=3 and p.pi<=8) then return true end
                 end
             end
         end
@@ -135,7 +137,7 @@ function M.exit(e,threats)
         end
         return total
     end
-    for d=4,176,4 do
+    for d=4,(M.stage==9 and 224 or 176),4 do
         for i=0,23 do
             local angle=i*math.pi/12
             local dx,dy=math.cos(angle),.7*math.sin(angle)

@@ -8,7 +8,7 @@ def change(s,a,b):
 base=read('../GenesisComfort.lua' if (root.parent/'GenesisComfort.lua').is_file() else '../outputs/GenesisComfort.lua')
 assert 'Genesis Comfort 1.1.3' in base
 modules=[]
-for name,source in (('levels','levels/module'),('roads','levels/roads'),('land','land'),('trace','trace'),('meter','meter'),('service','service'),('director','director'),('recovery','recovery'),('lane','lane'),('strike','strike'),('panel','panel'),('discount','discount'),('tactics','tactics')):
+for name,source in (('levels','levels/module'),('roads','levels/roads'),('land','land'),('trace','trace'),('meter','meter'),('service','service'),('director','director'),('recovery','recovery'),('lane','lane'),('strike','strike'),('panel','panel'),('cadence','cadence'),('discount','discount'),('tactics','tactics')):
     path=root/(source+'.lua')
     if not path.exists():
         raise RuntimeError('Missing module '+name)

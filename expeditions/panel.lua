@@ -87,7 +87,10 @@ function M.draw(R,bar,gui,g,font,e,ru)
     label(speed,323,d.rank and 9 or 32,58,16,255,248,218)
     if d.rank then
         label("+"..pct(d.haste,ru),325,31,54,15,163,250,134)
-        if d.bonus>0 then label("+"..d.bonus,134,14,39,14,172,251,141) end
+        if d.bonus>0 then
+            local wide=e.health.hp_max>=1000
+            label("+"..d.bonus,wide and 131 or 118,38,18,13,255,225,129)
+        end
     end
     if not gui.comfort_tooltip or not bar.screen_to_view or not love.mouse then return end
     local x,y=bar:screen_to_view(love.mouse.getPosition())

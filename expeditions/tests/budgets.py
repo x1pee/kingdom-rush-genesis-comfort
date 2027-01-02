@@ -75,6 +75,15 @@ for i=1,24 do
     end
  end
 end
-assert(nr>=24 and cases>=1440 and observed>0)
+assert(nr==144 and cases==8640 and observed>0)
+-- Check the observed two-hero party against its actual modified schedule.
+for k,lv in pairs({hero_princess=5,hero_bolin=6}) do
+    local e={id=1,template_name=k,hero={level=lv}}
+    local v={rank=0,xp=0}
+    local R={pack={trace={event=function()end}},budget={hp=68480},party=2,waves=15,roster={[e]=v}}
+    service.progress(R,e)
+    assert(v.target>=11000 and v.target<=14500)
+    print("Wave HP replay",k,v.target)
+end
 return string.format("Native schedules %d, hero and tier cases %d, mean campaign %.2f, L8 target %d, range %d-%d",nr,cases,total/24,observed,minGoal,maxGoal)
 ''',deps))

@@ -64,7 +64,12 @@ local function readout(e,spec)
     assert(actual.armor==(e.health.armor or 0) and actual.magic==(e.health.magic_armor or 0))
 end
 local function friendly(path,name,level,hp,role,spec)
-    local e={id=1,template_name=name,health={hp=1,hp_max=hp},soldier={},unit={}}
+    local e={id=1,template_name=name=="ally" and path or name,health={hp=1,hp_max=hp},soldier={},unit={}}
+    if role~="hero" then
+        local a=spec.armor
+        e.health.armor=type(a)=="table" and (a[level] or a[1]) or tonumber(a) or 0
+        if spec.ranged_attack then e.ranged={attacks={}} end
+    end
     if role=="hero" then
         e.hero={level=level,skills={}} e.unit.damage_factor=1
         if stats.heroes[name] then e.health.dead_lifetime=stats.heroes[name].dead_lifetime end
@@ -93,6 +98,10 @@ local function friendly(path,name,level,hp,role,spec)
             v.rank=rank V.tick(R,st)
             local target=math.floor(hp*(1+(wall and .45 or 0)+cap[1]/100)+.50000001)
             local actual=e.health.hp_max
+            if rank>0 then
+                assert(actual>=prevHP+math.floor(hp*.05),path.." weak health rank")
+                assert(e.unit.damage_factor>=prevDMG*1.04,path.." weak damage rank")
+            end
             local damage=e.unit.damage_factor
             assert(actual<=target and (rank~=5 or actual==target) and actual>prevHP and damage>prevDMG,path)
             if rank==5 then assert(math.abs(damage-(1+cap[2]/100)*(wall and .75 or 1))<.00001,path) end
@@ -125,8 +134,19 @@ local function enemy(key,hp,tier,armor,magic,spec)
         advance(st,.01)
         readout(e,spec)
         rate=M.rate(e)
-        budget=M.limits(e,tier)
-        local limit=math.ceil((hp+budget)/hit)+1
+        local allowance,burst,reserve=M.limits(e,tier)
+        local varied={enemy={},template_name=key,health={hp=hp,hp_max=hp*2}}
+        if hp==1 then
+            -- A one-hit prop can never have a living wounded state.
+            assert(rate==0 and M.rate(varied)==.1,key)
+        else
+            assert(rate==M.rate(varied),key.." lacks a stable recovery profile")
+        end
+        budget=allowance+reserve
+        local limit=math.ceil((hp+budget)/((reserve>0 and .8 or 1)*hit))+2
+        if spec.regeneration and spec.regeneration.health>0 then
+            assert(rate>spec.regeneration.health/spec.regeneration.cooldown,key.." lost native trait")
+        end
         local h=e.health
         for k=1,limit do
             if (k-1)%sh.cooldown==0 and h.hp<=hp*sh.max_target_hp then
@@ -139,7 +159,9 @@ local function enemy(key,hp,tier,armor,magic,spec)
             if h.hp<=0 then longest=math.max(longest,k) break end
             V.damage(R,st)
             advance(st,1)
-            assert(h.hp<=hp and R.recovery[e].spent<=budget+1e-6,key)
+            local state=R.recovery[e]
+            assert(h.hp<=hp and state.spent<=allowance+1e-6,key)
+            assert((state.selfHealed or 0)<=reserve+.2*k*hit+1e-6,key)
         end
         assert(h.hp<=0,"infinite healing "..key.." tier "..tier)
         fights=fights+1

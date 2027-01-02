@@ -145,6 +145,17 @@ for i=1,24 do
  P:load(map,{left=-170,right=1194,bottom=0,top=768})
  local samples={}
  local probe={nav_grid={valid_terrains=1}}
+ lane.bind({},{level_idx=i})
+ if i==9 then
+    local h={template_name="hero_bolin",hero={},soldier={},nav_grid={valid_terrains=1},pos=v(239,495)}
+    local home=P.paths[1][1][128]
+    assert(lane.valid(h,home),"valid ground road rejected")
+    for _,q in ipairs({v(195,494),v(229,491),v(239,495)}) do
+        assert(not lane.valid(h,q) and not lane.route(h,home,q,true),"glider lane is not a ground lane")
+    end
+    local dest=lane.exit(h)
+    assert(dest and lane.valid(h,dest),"stranded archer")
+ end
  if i==8 then
     -- The horizontal line through the grass is a later wave route.
     local path=P.paths[6][1]
@@ -263,7 +274,17 @@ for name,family in pairs(data.enemies) do
     local cap=type(obj.hp)=="table" and (obj.hp[tier] or obj.hp[2] or obj.hp[1]) or obj.hp
     local u={template_name=id,enemy={},health={hp=math.floor(cap*.5),hp_max=cap}}
     local r=heal.rate(u)
-    assert(r>0 and r<=8 and (heal.boss(u) or r<=1.2))
+    local special=heal.trait(u)
+    if special then
+        local expected=({troll_crusher=26.4,troll_champion=10,troll_warrior=7.5,
+            troll_pathfinder=6.9,troll_chieftain=19.2,troll_glider=.6,swamp_thing=13.4})[id]
+        assert(r==special and r==expected,id)
+    else assert(r>0 and r<=8,id) end
+    u.template_name="enemy_"..id
+    u.health.hp_max=cap*3
+    assert(heal.rate(u)==r,"unexpected HP scaling "..id)
+    if id=="troll_crusher" then assert(r==26.4) end
+    if id=="frost_icecaller" then assert(r==1) end
     tiers=tiers+1
    end
   end

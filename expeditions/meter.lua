@@ -27,7 +27,7 @@ local function ensure(m,e)
         end
     end
     if not row then
-        row={total=0,sum=0,first=1,last=0,seq=#m.rows+1}
+        row={total=0,seconds=0,seq=#m.rows+1}
         m.rows[row.seq]=row
     end
     row.unit,row.retired,row.title=e,nil,nil
@@ -35,20 +35,30 @@ local function ensure(m,e)
     m.byUnit[e]=row
     return row
 end
-local function prune(row,now)
-    while row.first<=row.last and row[row.first].t<=now-10 do
-        row.sum=row.sum-row[row.first].n
-        row[row.first]=nil
-        row.first=row.first+1
+-- Charge one attack cycle on the first hit. Subsequent impacts share
+-- overlapping time, including area hits, DoTs and multiple soldiers.
+local function cycle(e)
+    local best
+    for _,k in ipairs({"ranged","melee","attacks"}) do
+        local lane=e[k]
+        if type(lane)=="table" then
+            local list=lane.attacks or lane.list or lane
+            for _,a in ipairs(list) do
+                local cd=not a.disabled and tonumber(a.shared_cooldown and lane.cooldown or a.cooldown)
+                if cd and cd>0 and cd<=6 then
+                    if a.basic_attack then return cd end
+                    best=best and min(best,cd) or cd
+                end
+            end
+        end
     end
-    if row.first>row.last then row.first,row.last,row.sum=1,0,0 end
+    return best or 1
 end
 function M.read(R,e)
     local m=R.meter
     local row=m and m.byUnit[e]
     if not row then return 0,0 end
-    prune(row,R.battle.tick_ts)
-    return row.total,row.sum/10
+    return row.total,row.seconds>0 and row.total/row.seconds or 0,row.seconds
 end
 local function lookup(m,st,id,depth)
     if not id or depth>6 then return end
@@ -86,11 +96,12 @@ function M.credit(R,st,d,n)
     local row=lookup(m,st,d.xp_dest_id,0) or lookup(m,st,d.source_id,0)
     if not row or n<=0 then return end
     local now=st.tick_ts
-    prune(row,now)
-    row.total,row.sum=row.total+n,row.sum+n
-    local entry=row[row.last]
-    if entry and entry.t==now then entry.n=entry.n+n
-    else row.last=row.last+1 row[row.last]={t=now,n=n} end
+    local src=st.entities[d.source_id]
+    local span=cycle(src and src.soldier and src or row.unit)
+    local dt=row.at and max(0,now-row.at) or span
+    row.seconds=row.seconds+min(dt,span)
+    row.at=now
+    row.total=row.total+n
     return row.unit
 end
 function M.refresh(R,st)
@@ -102,7 +113,7 @@ function M.refresh(R,st)
         local e=row.unit
         local gone=st.entities[e.id]~=e or not active(e)
         if gone then row.retired=true
-        elseif row.total>0 and not (e.health and e.health.dead) and not (e.ui and (e.ui.can_select==false or e.ui.can_click==false)) then
+        elseif not (e.health and e.health.dead) and not (e.ui and (e.ui.can_select==false or e.ui.can_click==false)) then
             list[#list+1]=row
         end
     end
@@ -173,15 +184,17 @@ function M.tab(R,bar,g,font,e,ru)
     text(g,font,"DPS  "..num,x+105,y+3,w-113,16,1,250,247,228)
 end
 local function layout(m,w)
-    local k=min(1.45,max(.7,w.size.y/768))
-    local width=182*k
-    return w.size.x-width-12*k,76*k,width,22*k
+    local width,height
+    if w._damagePixels then width,height=love.graphics.getDimensions()
+    else width,height=w.size.x,w.size.y end
+    local k=min(2.6,max(.7,height/768))
+    return width-194*k,76*k,182*k,22*k
 end
 local function visible(R,gui)
     local m=R.meter
     local st=R.battle
     local mode=gui.mode
-    return m and #m.top>0 and st and not st.paused and not st.game_over and not gui.gui_hud_hidden
+    return m and not m.hidden and st and not st.paused and st.game_over~=true and not gui.gui_hud_hidden
         and mode and mode~=GUI_MODE_FINISHED and mode~=GUI_MODE_CINEMATIC_LOCK
         and mode~=GUI_MODE_TUTORIAL_LOCK and mode~=GUI_MODE_DISABLED and mode~=GUI_MODE_PAUSE
         and mode~=GUI_MODE_NOTIFICATION and mode~=GUI_MODE_SHOP_INGAME
@@ -189,9 +202,10 @@ end
 local function pick(R,gui,sx,sy)
     if R.failed.board or not visible(R,gui) then return end
     local m,w=R.meter,gui.window
-    if not w or not w.screen_to_view or not w.size then return end
+    if not w or not w._damagePixels and not (w.screen_to_view and w.size) then return end
     local x,y,width,h=layout(m,w)
-    local mx,my=w:screen_to_view(sx-(w.origin and w.origin.x or 0),sy-(w.origin and w.origin.y or 0))
+    local mx,my=sx,sy
+    if not w._damagePixels then mx,my=w:screen_to_view(sx-(w.origin and w.origin.x or 0),sy-(w.origin and w.origin.y or 0)) end
     local i=floor((my-y)/h)
     if mx>=x and mx<=x+width and i>=0 and i<=(m.fold and 0 or #m.top) then return i end
 end
@@ -232,9 +246,9 @@ function M.draw(R,gui,g,font,ru)
             g.setColor(132,86,39,200)
             g.rectangle("fill",x+3,top,w-6,h-2,3)
         end
-        local bar=(w-14)*row.total/m.top[1].total
+        local bar=(w-14)*row.total/max(1,m.top[1].total)
         g.setColor(214,149,62,selected and 255 or 126)
-        g.rectangle("fill",x+7,top+h-3,bar,1.3)
+        if bar>0 then g.rectangle("fill",x+7,top+h-3,bar,1.3) end
         text(g,font,tostring(i),x+w*.02,top,w*.09,h*.82,.5,255,202,99)
         text(g,font,name(row,ru),x+w*.13,top,w*.53,h*.8,0,255,248,225)
         text(g,font,tostring(floor(row.total)),x+w*.68,top,w*.275,h*.82,1,255,222,146)
@@ -243,7 +257,8 @@ function M.draw(R,gui,g,font,ru)
     if hover and love.mouse and (not love.mouse.isVisible or not love.mouse.isVisible()) then
         local sx,sy=love.mouse.getPosition()
         local win=gui.window
-        local mx,my=win:screen_to_view(sx-(win.origin and win.origin.x or 0),sy-(win.origin and win.origin.y or 0))
+        local mx,my=sx,sy
+        if not win._damagePixels then mx,my=win:screen_to_view(sx-(win.origin and win.origin.x or 0),sy-(win.origin and win.origin.y or 0)) end
         g.setColor(22,16,22,255)
         g.polygon("fill",mx-1,my-1,mx+12,my+9,mx+6,my+10,mx+3,my+15)
         g.setColor(255,244,197,255)
@@ -252,21 +267,60 @@ function M.draw(R,gui,g,font,ru)
 end
 function M.bind(R,gui)
     local w=gui.window
-    if not w or not w._draw_children or w._damage_table then return end
-    local draw=w._draw_children
+    if not w then return end
+    if not gui._damageKeys and gui.keypressed then
+        local keypress=gui.keypressed
+        gui._damageKeys=true
+        function gui:keypressed(key,repeatKey,...)
+            if key=="tab" and R.meter and R.battle and not R.battle.paused and not self.gui_hud_hidden then
+                if repeatKey~=true then
+                    local m=R.meter
+                    if m.fold then m.fold,m.hidden=false,false else m.hidden=not m.hidden end
+                    R.pack.trace.event(R,nil,"board-toggle",nil,m.hidden and "closed" or "open")
+                end
+                return true
+            end
+            return keypress(self,key,repeatKey,...)
+        end
+    end
+    if w._damage_table then return end
+    local draw,child=w.draw,w.draw_child
+    if not draw and not child then return end
     local font=require("klove.font_db"):f("hud",40) or gui.comfort_font
     local g=love.graphics
-    w._damage_table=true
-    function w:_draw_children(...)
-        draw(self,...)
+    w._damage_table,w._damagePixels=true,true
+    local serial=0
+    local function paint()
+        serial=serial+1
         if not visible(R,gui) or R.failed.board then return end
         g.push("all")
+        g.origin()
         g.setShader()
+        g.setScissor()
         local ok,err=pcall(M.draw,R,gui,g,font,gui.locale_at_requirement=="ru")
         g.pop()
         if not ok then
             R.failed.board=tostring(err)
             R.pack.trace.event(R,nil,"meter-error",nil,tostring(err))
+        elseif not R.meter.painted or R.meter.painted==0 and #R.meter.top>0 then
+            R.meter.painted=#R.meter.top
+            local x,y=layout(R.meter,w)
+            R.pack.trace.event(R,nil,"board-draw",nil,string.format("rows=%d at=%d,%d",#R.meter.top,x,y))
+        end
+    end
+    -- Some renderers call the class draw method directly. The HUD child
+    -- is shared by those and the standard window entry point.
+    if child then
+        function w:draw_child(view,...)
+            child(self,view,...)
+            if view==gui.layer_gui and view then paint() end
+        end
+    end
+    if draw then
+        function w:draw(...)
+            local before=serial
+            draw(self,...)
+            if serial==before then paint() end
         end
     end
 end

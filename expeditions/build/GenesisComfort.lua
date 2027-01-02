@@ -1525,7 +1525,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.9.4"}
+local R={pack={},failed={},version="0.9.5"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -2946,7 +2946,7 @@ local function ensure(m,e)
         end
     end
     if not row then
-        row={total=0,sum=0,first=1,last=0,seq=#m.rows+1}
+        row={total=0,seconds=0,seq=#m.rows+1}
         m.rows[row.seq]=row
     end
     row.unit,row.retired,row.title=e,nil,nil
@@ -2954,20 +2954,30 @@ local function ensure(m,e)
     m.byUnit[e]=row
     return row
 end
-local function prune(row,now)
-    while row.first<=row.last and row[row.first].t<=now-10 do
-        row.sum=row.sum-row[row.first].n
-        row[row.first]=nil
-        row.first=row.first+1
+-- Charge one attack cycle on the first hit. Subsequent impacts share
+-- overlapping time, including area hits, DoTs and multiple soldiers.
+local function cycle(e)
+    local best
+    for _,k in ipairs({"ranged","melee","attacks"}) do
+        local lane=e[k]
+        if type(lane)=="table" then
+            local list=lane.attacks or lane.list or lane
+            for _,a in ipairs(list) do
+                local cd=not a.disabled and tonumber(a.shared_cooldown and lane.cooldown or a.cooldown)
+                if cd and cd>0 and cd<=6 then
+                    if a.basic_attack then return cd end
+                    best=best and min(best,cd) or cd
+                end
+            end
+        end
     end
-    if row.first>row.last then row.first,row.last,row.sum=1,0,0 end
+    return best or 1
 end
 function M.read(R,e)
     local m=R.meter
     local row=m and m.byUnit[e]
     if not row then return 0,0 end
-    prune(row,R.battle.tick_ts)
-    return row.total,row.sum/10
+    return row.total,row.seconds>0 and row.total/row.seconds or 0,row.seconds
 end
 local function lookup(m,st,id,depth)
     if not id or depth>6 then return end
@@ -3005,11 +3015,12 @@ function M.credit(R,st,d,n)
     local row=lookup(m,st,d.xp_dest_id,0) or lookup(m,st,d.source_id,0)
     if not row or n<=0 then return end
     local now=st.tick_ts
-    prune(row,now)
-    row.total,row.sum=row.total+n,row.sum+n
-    local entry=row[row.last]
-    if entry and entry.t==now then entry.n=entry.n+n
-    else row.last=row.last+1 row[row.last]={t=now,n=n} end
+    local src=st.entities[d.source_id]
+    local span=cycle(src and src.soldier and src or row.unit)
+    local dt=row.at and max(0,now-row.at) or span
+    row.seconds=row.seconds+min(dt,span)
+    row.at=now
+    row.total=row.total+n
     return row.unit
 end
 function M.refresh(R,st)
@@ -3021,7 +3032,7 @@ function M.refresh(R,st)
         local e=row.unit
         local gone=st.entities[e.id]~=e or not active(e)
         if gone then row.retired=true
-        elseif row.total>0 and not (e.health and e.health.dead) and not (e.ui and (e.ui.can_select==false or e.ui.can_click==false)) then
+        elseif not (e.health and e.health.dead) and not (e.ui and (e.ui.can_select==false or e.ui.can_click==false)) then
             list[#list+1]=row
         end
     end
@@ -3092,15 +3103,17 @@ function M.tab(R,bar,g,font,e,ru)
     text(g,font,"DPS  "..num,x+105,y+3,w-113,16,1,250,247,228)
 end
 local function layout(m,w)
-    local k=min(1.45,max(.7,w.size.y/768))
-    local width=182*k
-    return w.size.x-width-12*k,76*k,width,22*k
+    local width,height
+    if w._damagePixels then width,height=love.graphics.getDimensions()
+    else width,height=w.size.x,w.size.y end
+    local k=min(2.6,max(.7,height/768))
+    return width-194*k,76*k,182*k,22*k
 end
 local function visible(R,gui)
     local m=R.meter
     local st=R.battle
     local mode=gui.mode
-    return m and #m.top>0 and st and not st.paused and not st.game_over and not gui.gui_hud_hidden
+    return m and not m.hidden and st and not st.paused and st.game_over~=true and not gui.gui_hud_hidden
         and mode and mode~=GUI_MODE_FINISHED and mode~=GUI_MODE_CINEMATIC_LOCK
         and mode~=GUI_MODE_TUTORIAL_LOCK and mode~=GUI_MODE_DISABLED and mode~=GUI_MODE_PAUSE
         and mode~=GUI_MODE_NOTIFICATION and mode~=GUI_MODE_SHOP_INGAME
@@ -3108,9 +3121,10 @@ end
 local function pick(R,gui,sx,sy)
     if R.failed.board or not visible(R,gui) then return end
     local m,w=R.meter,gui.window
-    if not w or not w.screen_to_view or not w.size then return end
+    if not w or not w._damagePixels and not (w.screen_to_view and w.size) then return end
     local x,y,width,h=layout(m,w)
-    local mx,my=w:screen_to_view(sx-(w.origin and w.origin.x or 0),sy-(w.origin and w.origin.y or 0))
+    local mx,my=sx,sy
+    if not w._damagePixels then mx,my=w:screen_to_view(sx-(w.origin and w.origin.x or 0),sy-(w.origin and w.origin.y or 0)) end
     local i=floor((my-y)/h)
     if mx>=x and mx<=x+width and i>=0 and i<=(m.fold and 0 or #m.top) then return i end
 end
@@ -3151,9 +3165,9 @@ function M.draw(R,gui,g,font,ru)
             g.setColor(132,86,39,200)
             g.rectangle("fill",x+3,top,w-6,h-2,3)
         end
-        local bar=(w-14)*row.total/m.top[1].total
+        local bar=(w-14)*row.total/max(1,m.top[1].total)
         g.setColor(214,149,62,selected and 255 or 126)
-        g.rectangle("fill",x+7,top+h-3,bar,1.3)
+        if bar>0 then g.rectangle("fill",x+7,top+h-3,bar,1.3) end
         text(g,font,tostring(i),x+w*.02,top,w*.09,h*.82,.5,255,202,99)
         text(g,font,name(row,ru),x+w*.13,top,w*.53,h*.8,0,255,248,225)
         text(g,font,tostring(floor(row.total)),x+w*.68,top,w*.275,h*.82,1,255,222,146)
@@ -3162,7 +3176,8 @@ function M.draw(R,gui,g,font,ru)
     if hover and love.mouse and (not love.mouse.isVisible or not love.mouse.isVisible()) then
         local sx,sy=love.mouse.getPosition()
         local win=gui.window
-        local mx,my=win:screen_to_view(sx-(win.origin and win.origin.x or 0),sy-(win.origin and win.origin.y or 0))
+        local mx,my=sx,sy
+        if not win._damagePixels then mx,my=win:screen_to_view(sx-(win.origin and win.origin.x or 0),sy-(win.origin and win.origin.y or 0)) end
         g.setColor(22,16,22,255)
         g.polygon("fill",mx-1,my-1,mx+12,my+9,mx+6,my+10,mx+3,my+15)
         g.setColor(255,244,197,255)
@@ -3171,21 +3186,60 @@ function M.draw(R,gui,g,font,ru)
 end
 function M.bind(R,gui)
     local w=gui.window
-    if not w or not w._draw_children or w._damage_table then return end
-    local draw=w._draw_children
+    if not w then return end
+    if not gui._damageKeys and gui.keypressed then
+        local keypress=gui.keypressed
+        gui._damageKeys=true
+        function gui:keypressed(key,repeatKey,...)
+            if key=="tab" and R.meter and R.battle and not R.battle.paused and not self.gui_hud_hidden then
+                if repeatKey~=true then
+                    local m=R.meter
+                    if m.fold then m.fold,m.hidden=false,false else m.hidden=not m.hidden end
+                    R.pack.trace.event(R,nil,"board-toggle",nil,m.hidden and "closed" or "open")
+                end
+                return true
+            end
+            return keypress(self,key,repeatKey,...)
+        end
+    end
+    if w._damage_table then return end
+    local draw,child=w.draw,w.draw_child
+    if not draw and not child then return end
     local font=require("klove.font_db"):f("hud",40) or gui.comfort_font
     local g=love.graphics
-    w._damage_table=true
-    function w:_draw_children(...)
-        draw(self,...)
+    w._damage_table,w._damagePixels=true,true
+    local serial=0
+    local function paint()
+        serial=serial+1
         if not visible(R,gui) or R.failed.board then return end
         g.push("all")
+        g.origin()
         g.setShader()
+        g.setScissor()
         local ok,err=pcall(M.draw,R,gui,g,font,gui.locale_at_requirement=="ru")
         g.pop()
         if not ok then
             R.failed.board=tostring(err)
             R.pack.trace.event(R,nil,"meter-error",nil,tostring(err))
+        elseif not R.meter.painted or R.meter.painted==0 and #R.meter.top>0 then
+            R.meter.painted=#R.meter.top
+            local x,y=layout(R.meter,w)
+            R.pack.trace.event(R,nil,"board-draw",nil,string.format("rows=%d at=%d,%d",#R.meter.top,x,y))
+        end
+    end
+    -- Some renderers call the class draw method directly. The HUD child
+    -- is shared by those and the standard window entry point.
+    if child then
+        function w:draw_child(view,...)
+            child(self,view,...)
+            if view==gui.layer_gui and view then paint() end
+        end
+    end
+    if draw then
+        function w:draw(...)
+            local before=serial
+            draw(self,...)
+            if serial==before then paint() end
         end
     end
 end
@@ -3221,16 +3275,16 @@ local kits={
 local fallback={56,35,25,35,12,16,8,"guard"}
 local pace={
     swift={.24,.39,.61,.79,1}, guard={.34,.49,.65,.82,1},
-    caster={.16,.33,.62,.77,1},late={.10,.22,.38,.67,1},
+    caster={.21,.36,.63,.79,1},late={.14,.28,.44,.69,1},
 }
 local function values(e,v)
     local name=(e.template_name or ""):gsub("^hero_","")
     local k=kits[name] or fallback
     local rank=v.rank
     local growth=pace[k[8]][rank] or 0
-    local reserve=(k[8]=="guard" and pace.guard or pace.caster)[rank] or 0
-    local speed=(k[8]=="swift" and pace.swift or pace.late)[rank] or 0
-    local casting=({0,.14,.56,.67,1})[rank] or 0
+    local reserve=(k[8]=="guard" and pace.guard or k[8]=="swift" and pace.swift or pace.caster)[rank] or 0
+    local speed=(k[8]=="swift" and pace.swift or k[8]=="caster" and pace.caster or pace.late)[rank] or 0
+    local casting=({.12,.28,.56,.72,1})[rank] or 0
     local reach=({.24,.34,.50,.83,1})[rank] or 0
     v.hpPct=(name=="malik" and .45 or 0)+k[1]*reserve/100
     v.dmg=(.80+(.20+k[2]/100)*growth)*(name=="malik" and .75 or 1)
@@ -3288,6 +3342,13 @@ local function budget(R,st,W)
         R.pack.trace.event(R,nil,"budget",nil,string.format("units=%d hp=%d through=%d hpToGate=%d",count,total,goal,horizon))
     end
 end
+-- Estimated contributions per combat second outside the primary hit:
+-- area damage, summons, special attacks and defensive credit. Revisit
+-- these tuning coefficients from battle totals as more runs are available.
+local kitCredit={
+    bolin=10,illiana=8,zefira=9,myriath=8,osnir=10,ashbite=7,drakkan=9,
+    faustus=9,gerald=6,rhodes=6,malik=7,connor=8,oni=12,ignus=13,princess=21,
+}
 local function goal(R,e,v)
     if not R.budget or not e or not v then return end
     if v.target then return v.target end
@@ -3302,10 +3363,12 @@ local function goal(R,e,v)
     end
     -- A hero's sustainable share falls as more heroes compete for hits.
     -- Cap the estimate by plausible uptime, especially against large bosses.
-    local pace=max(.76,min(1.23,(dps/11)^.42))
-    local share=.079*pace*math.sqrt(2/max(2,R.party or 2))
+    local name=(e.template_name or ""):gsub("^hero_","")
+    local output=dps+(kitCredit[name] or 7)
+    local pace=max(.68,min(1.16,(output/22)^.72))
+    local share=.176*pace*math.sqrt(2/max(2,R.party or 2))
     local waves=math.ceil(R.waves*.80)
-    local cap=waves*(105+min(28,dps)*20)
+    local cap=waves*min(31,output)*48
     local target=min(R.budget.hp*share,cap)
     v.target=max(100,math.ceil(target*(R.fastRanks and .36 or 1)))
     R.pack.trace.event(R,e,"xp-goal",nil,"damage="..v.target.." heroes="..(R.party or 1))
@@ -3881,6 +3944,7 @@ local function live(e)
 end
 function M.boss(e)
     return e.boss or type(e.enemy)=="table" and e.enemy.boss or
+        e.template_name=="enemy_stage_18_veznan" or e.template_name=="enemy_stage_18_veznan_illusion" or
         (e.template_name or ""):find("boss",1,true)~=nil
 end
 local function rounded(x) return floor(x*10+.50000001)/10 end
@@ -3970,17 +4034,102 @@ function M.strings()
         end
     end
 end
+-- Special regeneration belongs to the unit, independently of healing spells.
+-- Values in stock data are HP per pulse, not HP per second.
+local traits={
+    troll_warrior={3,.5,1.25}, troll_champion={4,.5,1.25},
+    troll_pathfinder={3,.5,1.15}, troll_crusher={10,.5,1.32},
+    troll_chieftain={8,.5,1.20}, swamp_thing={4,1/3,1.12},
+    troll_glider={0,.5,1,.6},
+}
+-- HP/s by role. Keep armored walls, casters and healers distinct even
+-- at the same HP. These rates are stable across the four difficulty tiers.
+local fixed={
+    goblin=.09, wulf=.12, worg=.38, rider_goblin=.28, orc_warrior=.55,
+    orc_wildling=.85, orc_shaman=.16, ogre=2.6, boss=4,
+    bandit=.12, crow=.06, crowcaller=.45, blackguard=.32, headhunter=1.35,
+    shadow_blades=.18, shadow_archer=.22, demon_flareon=.5, demon_spawn=.72,
+    frost_baiter=.14, frost_icecaller=1, frost_brute=.65, troll_boss=8,
+    spiderling=.05, leaper_spider=.24, giant_spider=.52, spider_matriarch=1.6,
+    son_of_sarelgaz=1.15, boss_spider=4.5,
+    demon_imp=.34, demon_hound=.9, demon_lord=1.65, magma_elemental=.8,
+    dark_slayer=.35, dark_knight=.48, dark_disciple=.55, tainted_wolf=.7,
+    gargoyle=.14, exalted_crow=.08, exalted_crowcaller=.7, darkling=.2,
+    exalted_shadow_blades=.4, dark_construct=.5, necromancer=.42,
+    exalted_shadow_archer=.35, swamp_husk=.9, dark_sapper=.6, rotten_tree=2.2,
+    death_rider=1.3, brigand=.68, skeleton_goat=.1, skeleton_big=.4, skeleton=.12,
+    grizzly=3.5, boss_bandit=1, hammercrow=1.75, boss_bandit_spawn=.85,
+    crow_alchemist=.45, red_shadow=2.35, trickster=.6,
+    twilight_scourger=1, assassin_mantis=2.1, twilight_elite_fury=2.6,
+    twilight_avenger=2, twilight_harasser=.82, twilight_scourger_banshee=.1,
+    twilight_darkwing=.48, twilight_shredder=.24, twilight_dasher=.65,
+    boss_mantis=6, twilight_tideshifter=.85, twilight_elite=1.6,
+    jt_boss=6.5, lord_blackburn_boss=3.5,
+    bandit_tut=.12, nivus_broom_flying=.1, stage_18_veznan=4, stage_18_veznan_illusion=.6,
+}
+local aliases={
+    boss_stage_08="boss", boss_stage_10="jt_boss", boss_stage_11="boss_spider",
+    boss_stage_13="troll_boss", boss_stage_15="lord_blackburn_boss", boss_stage_24="boss_mantis",
+    stage_11_spider="giant_spider", frost_baiter_decoy="frost_baiter",
+    troll_warrior_stage_13_suicide_glider="troll_warrior",
+    ["specials.stage_01.tutorial_bandit"]="bandit_tut",
+    ["specials.stage_06.nivus.brooms.enemy"]="nivus_broom_flying",
+    ["specials.stage_18.veznan.boss"]="stage_18_veznan_illusion",
+    ["specials.stage_18.veznan.boss.real"]="stage_18_veznan",
+}
+local function kind(e)
+    local n=(e.template_name or ""):gsub("^enemy_",""):gsub("_jumper_stage_%d+$","")
+        :gsub("_jumper$",""):gsub("_landing$",""):gsub("_dropped$",""):gsub("_watchtower$","")
+        :gsub("_stage_13_suicide$","")
+    return aliases[n] or n
+end
+function M.trait(e)
+    local id=kind(e)
+    local p=traits[id]
+    if not p then return end
+    local stats=package.loaded["data.balance.balance"]
+    local families=stats and stats.enemies
+    local family=families and families[id=="swamp_thing" and "dark_army" or "deep_trolls"]
+    local stock=family and family[id] and family[id].regeneration
+    local amount=stock and stock.health or p[1]
+    local interval=stock and stock.cooldown or p[2]
+    return p[4] or rounded(amount/interval*p[3]),amount,interval
+end
+local profiles={}
+local function hostileRate(e)
+    local name=e.template_name or ""
+    local p=profiles[name]
+    if not p then
+        local rate,pulse,period=M.trait(e)
+        local id=kind(e)
+        local stats=package.loaded["data.balance.balance"]
+        local spec
+        if stats then
+            for _,group in pairs(stats.enemies or {}) do
+                if type(group)=="table" and group[id] then spec=group[id] break end
+            end
+        end
+        p={rate=rate,pulse=pulse,period=period,fixed=fixed[id],speed=tonumber(spec and spec.speed),
+            ranged=spec and spec.ranged_attack~=nil,healer=id:find("shaman",1,true) or spec and spec.heal~=nil}
+        profiles[name]=p
+    end
+    if p.rate then return p.rate,true,nil,p end
+    if p.fixed then return p.fixed,true end
+    -- Compatibility fallback for units from unrecognized mods.
+    local h=e.health
+    local armor=max(0,min(.95,max(tonumber(h.armor) or 0,tonumber(h.magic_armor) or 0)))
+    if M.boss(e) then return max(.6,min(8,h.hp_max*.00055*(1-.25*armor))),true end
+    local speed=p.speed or tonumber(e.motion and e.motion.max_speed) or 40
+    local weight=(1-.4*armor)*max(.78,min(1.13,1+(40-speed)/190))
+    if p.ranged then weight=weight*.83 end
+    if p.healer then weight=weight*.55 end
+    return max(.03,min(1.2,h.hp_max*.001*weight)),true
+end
+local treeRecovery={2,2.15,2.35,2.6}
 local function base(e,units,roster)
     if not live(e) or e.tower or e.tower_holder or e.barrack then return end
     local h=e.health
-    if hostile(e) then
-        -- At most 3.6% over 30 s at typical HP. Bosses get more HP, a lower fraction.
-        if M.boss(e) then return max(.6,min(8,h.hp_max*.00055)),true end
-        local mitigation=max(0,min(.95,max(tonumber(h.armor) or 0,tonumber(h.magic_armor) or 0)))
-        local weight=1-.4*mitigation
-        if (e.template_name or ""):find("shaman",1,true) then weight=weight*.55 end
-        return max(.03,min(1.2,h.hp_max*.001*weight)),true
-    end
+    if hostile(e) then return hostileRate(e) end
     if e.hero then
         local level=type(e.hero)=="table" and tonumber(e.hero.level) or 1
         local profile=rates[e.template_name]
@@ -4005,8 +4154,18 @@ local function base(e,units,roster)
         local t=source and source.tower
         local r=min(1.8,max(.35,h.hp_max*.008))
         if (h.armor or 0)>=.35 then r=r*1.12 end
+        local id=e.template_name or ""
+        if (e.ranged and not (soldier and soldier.target_id)) or (t and t.type=="wildcat") then
+            r=r*.83
+        elseif id:find("paladin",1,true) or id:find("templar",1,true) or id:find("bear",1,true) then
+            r=min(3.8,h.hp_max*.0105)
+        elseif id:find("clone",1,true) or id:find("husk",1,true) then
+            r=r*.70
+        elseif h.hp_max>250 then
+            r=min(3,h.hp_max*.0055+.55)
+        end
         if t and t.type=="tree" then
-            r=min(3.2,1.35+h.hp_max*.0016)
+            r=treeRecovery[t.level or 1] or 2.6
         elseif t and t.type=="miners" and soldier.target_id then
             r=r+.12*min(4,t.level or 1)
         elseif t and t.type=="wildcat" and not soldier.target_id then
@@ -4068,7 +4227,11 @@ function M.limits(e,tier)
     local boss=M.boss(e)
     local lifetime=boss and (.14+.02*tier) or (.30+.05*tier)
     local burst=boss and (.06+.01*tier) or (.16+.02*tier)
-    return floor(hp*lifetime+.00001),floor(hp*burst+.00001)
+    local trait=M.trait(e)
+    -- Separate finite stamina against a permanent block. A fifth of
+    -- real damage replenishes it. External healing never refills it.
+    local reserve=trait and math.ceil(max(.9*hp,18*trait)) or 0
+    return floor(hp*lifetime+.00001),floor(hp*burst+.00001),reserve
 end
 local function account(R,store,e,s,now,dt,rate)
     local h=e.health
@@ -4076,32 +4239,45 @@ local function account(R,store,e,s,now,dt,rate)
     local removed=s.incoming or 0
     s.incoming=nil
     if not s.maxhp or s.maxhp~=maximum then
-        local total,burst=M.limits(e,store.level_difficulty)
+        local total,burst,reserve=M.limits(e,store.level_difficulty)
         local spent=s.spent or 0
         s.allowance=max(0,total-spent)
         s.burstLimit=burst
+        s.reserveMax=reserve
+        s.reserve=min(reserve,s.reserve or reserve)
         s.pool=min(burst,s.pool or burst)
     end
     -- Do not interfere with scripted transitions or rescale a changed health pool.
     if h.ignore_damage or h.invulnerable then return 0 end
+    if s.trait then s.reserve=min(s.reserveMax,s.reserve+.2*removed) end
     s.pool=min(s.burstLimit,s.pool+dt*s.burstLimit/8)
     if s.maxhp==maximum then
         local expected=max(1,s.hp-removed)
         local recovered=max(0,h.hp-expected)
+        -- The stock troll script may also inject 3/4 HP every half
+        -- second. Replace that pulse with our continuous equivalent.
+        if s.trait and recovered>0 and recovered<=s.trait.pulse and now>=(s.nativeAfter or 0) then
+            h.hp=expected
+            s.nativeAfter=now+s.trait.period*.7
+            recovered=0
+        end
         if recovered>0 then
             local allowed=min(recovered,floor(s.pool),s.allowance)
             h.hp=expected+allowed
             s.allowance=s.allowance-allowed
             s.pool=s.pool-allowed
             s.spent=(s.spent or 0)+allowed
-            s.suppressed=now+3
-            s.bank=0
+            if not s.trait then
+                s.suppressed=now+3
+                s.bank=0
+            end
             if R.trace and now>=(s.nextLog or 0) then
                 R.pack.trace.event(R,e,"enemy-heal",nil,string.format("requested=%d allowed=%d left=%d",recovered,allowed,s.allowance))
                 s.nextLog=now+2
             end
         end
     end
+    if s.trait then return s.reserve>=1 and s.trait.rate or 0 end
     if s.allowance<1 or now<(s.suppressed or 0) or s.pool<1 then return 0 end
     return rate
 end
@@ -4124,7 +4300,7 @@ function M.tick(R,store,dt)
     local units=store.entities
     for _,e in pairs(units) do
         if e.enemy and R.pressure and R.pressure>0 then R.pack.levels.spawn(R,e) end
-        local rate,foe,perk=base(e,units,R.roster)
+        local rate,foe,perk,trait=base(e,units,R.roster)
         local regen=type(e.regen)=="table" and e.regen
         if regen and type(regen.health)=="number" and regen.health~=0 then
             local owner=e.aura and e.ignore_base_regen and units[e.aura.source_id]
@@ -4137,7 +4313,7 @@ function M.tick(R,store,dt)
             local stamp=regen and regen.last_hit_ts
             local s=states[e]
             if not s then
-                s={bank=0,quiet=0}
+                s={bank=0,quiet=0,trait=trait,spent=0}
                 states[e]=s
             end
             if foe then rate=account(R,store,e,s,store.tick_ts,dt,rate) end
@@ -4178,7 +4354,12 @@ function M.tick(R,store,dt)
                 local rested=rounded(rate*multiplier)
                 local amount=s.bank+(rate+extra)*active+(rested-rate)*fast
                 local gain=floor(amount+1e-8)
-                if foe then
+                if foe and trait then
+                    gain=min(gain,floor(s.reserve),max(0,h.hp_max-h.hp))
+                    s.reserve=s.reserve-gain
+                    s.selfHealed=(s.selfHealed or 0)+gain
+                    if s.reserve<1 then s.rate=0 end
+                elseif foe then
                     gain=min(gain,s.allowance,floor(s.pool),max(0,h.hp_max-h.hp))
                     s.allowance=s.allowance-gain
                     s.pool=s.pool-gain
@@ -4215,9 +4396,17 @@ function M.draw(g,font,e,ru)
         end
         labels[key]=text
     end
+    if rate==0 then
+        local s=states and states[e]
+        local limited=s and (s.trait and s.reserve and s.reserve<1 or not s.trait and s.allowance and s.allowance<1)
+        if limited then text=ru and "лим." or "cap" else text=ru and "пауза" or "wait" end
+    end
     local w,h=font:getWidth(text),font:getHeight()
     local wide=e.health.hp_max>=1000
-    local scale=min(14.5/h,(wide and 24 or 31)/max(1,w))
+    local career=current and current.roster and current.roster[e]
+    local bonus=career and (career.bonus or 0)>0
+    local width=bonus and (wide and 18 or 22) or (wide and 24 or 31)
+    local scale=min(14.5/h,width/max(1,w))
     local x,y=(wide and 169 or 160)-w*scale,44.5-h*scale*.5
     if current and current.roster and current.roster[e] and g.rectangle then
         local rank,fraction=current.pack.service.progress(current,e)
@@ -4291,7 +4480,9 @@ local function road(x,y)
                     -- The stage 8 central spawn line crosses the lawn before
                     -- it joins the roads. It isn't a rally lane for defenders.
                     if dx*dx+dy*dy<=28*28 and (not active or active[p.pi]~=false)
-                        and not (M.stage==8 and p.pi==6 and p.x<415) then return true end
+                        and not (M.stage==8 and p.pi==6 and p.x<415)
+                        -- Jump entries and glider routes are not walkable lanes.
+                        and not (M.stage==9 and p.pi>=3 and p.pi<=8) then return true end
                 end
             end
         end
@@ -4386,7 +4577,7 @@ function M.exit(e,threats)
         end
         return total
     end
-    for d=4,176,4 do
+    for d=4,(M.stage==9 and 224 or 176),4 do
         for i=0,23 do
             local angle=i*math.pi/12
             local dx,dy=math.cos(angle),.7*math.sin(angle)
@@ -4726,7 +4917,10 @@ function M.draw(R,bar,gui,g,font,e,ru)
     label(speed,323,d.rank and 9 or 32,58,16,255,248,218)
     if d.rank then
         label("+"..pct(d.haste,ru),325,31,54,15,163,250,134)
-        if d.bonus>0 then label("+"..d.bonus,134,14,39,14,172,251,141) end
+        if d.bonus>0 then
+            local wide=e.health.hp_max>=1000
+            label("+"..d.bonus,wide and 131 or 118,38,18,13,255,225,129)
+        end
     end
     if not gui.comfort_tooltip or not bar.screen_to_view or not love.mouse then return end
     local x,y=bar:screen_to_view(love.mouse.getPosition())
@@ -4756,6 +4950,157 @@ return M
 
 end)()
 
+R.pack.cadence=(function()
+-- Match the simulation's internal skill IDs. Some positions in the
+-- radial menu have a different ID (for example the archer stun).
+local M={}
+local slots={archers={a="C",c="A"},culverine={a="C",c="A"},knights={a="B",b="A"}}
+local names={light_priestess="PRIESTESS",sunray_master="SUNRAY"}
+-- Preserve the first purchase and trim later recovery only where the
+-- damage, area or control improvement leaves room for more casts.
+local curves={
+    archers={a={15,14,13}},
+    ranger={a={15,14,13},b={25,23,21}},
+    catapult={a={15,14,13}},
+    wizard={a={20,18,16},c={25,23,21}},
+    forger={a={18,17,16},b={20,19,18}},
+    culverine={a={16,15,14}},
+    light_priestess={a={12,11,10}},
+    alchemist={a={15,14,13}},
+    tree={a={20,19,18},c={14,13,12}},
+    miners={a={20,19,18}},
+    wildcat={a={15,14,13},b={12,11,10}},
+    sniper={b={12,11,10}},
+}
+local function adjust(powers,kind)
+    for slot,curve in pairs(curves[kind]) do
+        local p=powers["skill_"..slot]
+        local cd=p and p.cooldown
+        if type(cd)=="table" and cd[1]==curve[1] then
+            -- Do not overwrite another mod's custom cooldown table.
+            if (cd[2]==cd[1] and cd[3]==cd[1]) then
+                cd[2],cd[3]=curve[2],curve[3]
+            end
+        end
+    end
+end
+local seen=setmetatable({},{__mode="k"})
+function M.apply(e)
+    local kind=type(e.tower)=="table" and e.tower.type
+    if not kind then kind=(e.template_name or ""):match("^[%a]+_(.+)_lvl4$") end
+    if not curves[kind] or not e.powers then return end
+    if seen[e]~=e.powers then
+        adjust(e.powers,kind)
+        seen[e]=e.powers
+    end
+    -- Archers have scalar timers. The second attack belongs to the stun.
+    -- Never change the timestamp, the first attack or the other tower.
+    if kind=="archers" then
+        local power=e.powers.skill_a
+        local level=power and power.level
+        local shot=e.attacks and e.attacks.list and e.attacks.list[2]
+        local cd=shot and shot.cooldown
+        if level and (cd==15 or cd==14 or cd==13) then
+            local interval=curves.archers.a[level] or 15
+            shot.cooldown=interval
+            if type(power.cooldown)=="number" then power.cooldown=interval end
+        end
+    end
+end
+local function number(n,ru)
+    local v=tostring(n)
+    if ru then v=v:gsub("%.",",") end
+    return v
+end
+local function value(x,i)
+    if type(x)=="table" then return x[i] end
+    return x
+end
+local function seconds(n,ru)
+    return number(n,ru)..(ru and " с." or "s.")
+end
+local function timing(k,slot,p,i,ru,b)
+    if k=="knights" and slot=="b" then return end -- continuous recovery
+    if k=="elven_barrack" and slot=="a" then
+        return (ru and "Шанс " or "Chance ")..math.floor(p.chance[i]*100+.5).."%."
+    end
+    if k=="sunray_master" and slot=="a" then
+        return (ru and "Возрождение " or "Respawn ")..seconds(value(p.soldier.dead_lifetime,i),ru)
+    end
+    if k=="miners" and slot=="c" then
+        return (ru and "Добыча раз в " or "Income every ")..seconds(value(b.gold_generation.tick_cooldown,4),ru)
+    end
+    local cd=value(p.cooldown,i)
+    if type(cd)~="number" then return end
+    if k=="archers" and slot=="a" and cd==15 then cd=curves.archers.a[i] end
+    -- These descriptions already interpolate the actual cooldown or respawn.
+    if k=="catapult" and slot=="c" or k=="tree" and slot=="b" or k=="alchemist" and slot=="b" then return end
+    return (ru and "Перезарядка " or "Cooldown ")..seconds(cd,ru)
+end
+local original=setmetatable({},{__mode="k"})
+local function describe(msgs,key,hint)
+    local text=msgs and msgs[key]
+    if type(text)~="string" or not hint then return end
+    local base=original[msgs] or {}
+    original[msgs]=base
+    if not base[key] or text~=base[key].output then base[key]={input=text} end
+    local entry=base[key]
+    entry.output=hint.." "..entry.input
+    msgs[key]=entry.output
+end
+function M.install()
+    local stats=package.loaded["data.balance.balance"]
+    local lang=package.loaded.i18n
+    local msgs=lang and lang.msgs
+    if not stats or not stats.towers then return end
+    -- The stock English rank III trap reads rank II's timer.
+    local trap="TOWER_CATAPULT_4_SKILL_C_3_DESCRIPTION"
+    if msgs and msgs.en and type(msgs.en[trap])=="string" then
+        msgs.en[trap]=msgs.en[trap]:gsub("skill_c%.cooldown%[2%]","skill_c.cooldown[3]")
+    end
+    if msgs and stats.specials then
+        local stage=stats.specials.stage_23
+        local bear=stage and stage.druid and stage.druid.bear
+        if bear and bear.respawn_time then
+            for i=1,2 do
+                local key="TOWER_STAGE_23_DRUID_SKILL_B_"..i.."_DESCRIPTION"
+                describe(msgs.ru,key,"Возрождение "..seconds(bear.respawn_time,true))
+                describe(msgs.en,key,"Respawn "..seconds(bear.respawn_time,false))
+            end
+        end
+    end
+    for kind,b in pairs(stats.towers) do
+        if curves[kind] then
+            adjust(b,kind)
+            -- Entity templates can hold copies made before mod initialization.
+            local db=package.loaded.entity_db
+            if db and db.get_template then
+                local ok,tower=pcall(db.get_template,db,"tower_"..kind.."_lvl4")
+                if ok and tower and tower.powers then adjust(tower.powers,kind) end
+                if kind=="wildcat" or kind=="tree" then
+                    local valid,unit=pcall(db.get_template,db,"soldier_"..kind.."_lvl4")
+                    if valid and unit and unit.powers then adjust(unit.powers,kind) end
+                end
+            end
+        end
+        if type(b)=="table" and b.skill_a and msgs then
+            local name=names[kind] or kind:upper()
+            for _,slot in ipairs({"a","b","c"}) do
+                local p=b["skill_"..slot]
+                local ui=slots[kind] and slots[kind][slot] or slot:upper()
+                for i=1,p and type(p.price)=="table" and #p.price or 0 do
+                    local key="TOWER_"..name.."_4_SKILL_"..ui.."_"..i.."_DESCRIPTION"
+                    describe(msgs.ru,key,timing(kind,slot,p,i,true,b))
+                    describe(msgs.en,key,timing(kind,slot,p,i,false,b))
+                end
+            end
+        end
+    end
+end
+return M
+
+end)()
+
 R.pack.discount=(function()
 -- Prices are read by both the native tower menu and purchase handler.
 -- Store separate arrays per power. A purchase never rewrites another tower's spend.
@@ -4766,6 +5111,9 @@ function M.tick(R,st)
     R.shopCheck=st.tick_ts+.1
     local owned,offers={},{}
     for _,e in pairs(st.entities or {}) do
+        if R.pack and R.pack.cadence and e.powers and (e.tower or e.soldier) then
+            R.pack.cadence.apply(e)
+        end
         local t=e.tower
         if type(t)=="table" and e.powers and not e.pending_removal and not t.sell and not t.destroy
             and (tonumber(t.level) or 0)>=4 then
@@ -5660,6 +6008,7 @@ end)()
 local function setup(game)
     R.game=game
     call("recovery.strings",R.pack.recovery.strings)
+    call("cadence.install",R.pack.cadence.install)
     call("levels.install",R.pack.levels.install,R)
     if R.frontier then call("roads.install",R.pack.roads.install,R) end
 end
@@ -5674,6 +6023,7 @@ local function start(game)
     R.pack.trace.start(R,st)
     call("service.start",R.pack.service.start,R,st,true)
     R.pack.recovery.start(R)
+    call("cadence.start",R.pack.cadence.install)
     R.pack.tactics.start(R)
     R.shopCheck,R.nextSquad=0,0
     call("lane.bind",R.pack.lane.bind,gui,st)

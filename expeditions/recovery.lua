@@ -45,6 +45,7 @@ local function live(e)
 end
 function M.boss(e)
     return e.boss or type(e.enemy)=="table" and e.enemy.boss or
+        e.template_name=="enemy_stage_18_veznan" or e.template_name=="enemy_stage_18_veznan_illusion" or
         (e.template_name or ""):find("boss",1,true)~=nil
 end
 local function rounded(x) return floor(x*10+.50000001)/10 end
@@ -134,17 +135,102 @@ function M.strings()
         end
     end
 end
+-- Special regeneration belongs to the unit, independently of healing spells.
+-- Values in stock data are HP per pulse, not HP per second.
+local traits={
+    troll_warrior={3,.5,1.25}, troll_champion={4,.5,1.25},
+    troll_pathfinder={3,.5,1.15}, troll_crusher={10,.5,1.32},
+    troll_chieftain={8,.5,1.20}, swamp_thing={4,1/3,1.12},
+    troll_glider={0,.5,1,.6},
+}
+-- HP/s by role. Keep armored walls, casters and healers distinct even
+-- at the same HP. These rates are stable across the four difficulty tiers.
+local fixed={
+    goblin=.09, wulf=.12, worg=.38, rider_goblin=.28, orc_warrior=.55,
+    orc_wildling=.85, orc_shaman=.16, ogre=2.6, boss=4,
+    bandit=.12, crow=.06, crowcaller=.45, blackguard=.32, headhunter=1.35,
+    shadow_blades=.18, shadow_archer=.22, demon_flareon=.5, demon_spawn=.72,
+    frost_baiter=.14, frost_icecaller=1, frost_brute=.65, troll_boss=8,
+    spiderling=.05, leaper_spider=.24, giant_spider=.52, spider_matriarch=1.6,
+    son_of_sarelgaz=1.15, boss_spider=4.5,
+    demon_imp=.34, demon_hound=.9, demon_lord=1.65, magma_elemental=.8,
+    dark_slayer=.35, dark_knight=.48, dark_disciple=.55, tainted_wolf=.7,
+    gargoyle=.14, exalted_crow=.08, exalted_crowcaller=.7, darkling=.2,
+    exalted_shadow_blades=.4, dark_construct=.5, necromancer=.42,
+    exalted_shadow_archer=.35, swamp_husk=.9, dark_sapper=.6, rotten_tree=2.2,
+    death_rider=1.3, brigand=.68, skeleton_goat=.1, skeleton_big=.4, skeleton=.12,
+    grizzly=3.5, boss_bandit=1, hammercrow=1.75, boss_bandit_spawn=.85,
+    crow_alchemist=.45, red_shadow=2.35, trickster=.6,
+    twilight_scourger=1, assassin_mantis=2.1, twilight_elite_fury=2.6,
+    twilight_avenger=2, twilight_harasser=.82, twilight_scourger_banshee=.1,
+    twilight_darkwing=.48, twilight_shredder=.24, twilight_dasher=.65,
+    boss_mantis=6, twilight_tideshifter=.85, twilight_elite=1.6,
+    jt_boss=6.5, lord_blackburn_boss=3.5,
+    bandit_tut=.12, nivus_broom_flying=.1, stage_18_veznan=4, stage_18_veznan_illusion=.6,
+}
+local aliases={
+    boss_stage_08="boss", boss_stage_10="jt_boss", boss_stage_11="boss_spider",
+    boss_stage_13="troll_boss", boss_stage_15="lord_blackburn_boss", boss_stage_24="boss_mantis",
+    stage_11_spider="giant_spider", frost_baiter_decoy="frost_baiter",
+    troll_warrior_stage_13_suicide_glider="troll_warrior",
+    ["specials.stage_01.tutorial_bandit"]="bandit_tut",
+    ["specials.stage_06.nivus.brooms.enemy"]="nivus_broom_flying",
+    ["specials.stage_18.veznan.boss"]="stage_18_veznan_illusion",
+    ["specials.stage_18.veznan.boss.real"]="stage_18_veznan",
+}
+local function kind(e)
+    local n=(e.template_name or ""):gsub("^enemy_",""):gsub("_jumper_stage_%d+$","")
+        :gsub("_jumper$",""):gsub("_landing$",""):gsub("_dropped$",""):gsub("_watchtower$","")
+        :gsub("_stage_13_suicide$","")
+    return aliases[n] or n
+end
+function M.trait(e)
+    local id=kind(e)
+    local p=traits[id]
+    if not p then return end
+    local stats=package.loaded["data.balance.balance"]
+    local families=stats and stats.enemies
+    local family=families and families[id=="swamp_thing" and "dark_army" or "deep_trolls"]
+    local stock=family and family[id] and family[id].regeneration
+    local amount=stock and stock.health or p[1]
+    local interval=stock and stock.cooldown or p[2]
+    return p[4] or rounded(amount/interval*p[3]),amount,interval
+end
+local profiles={}
+local function hostileRate(e)
+    local name=e.template_name or ""
+    local p=profiles[name]
+    if not p then
+        local rate,pulse,period=M.trait(e)
+        local id=kind(e)
+        local stats=package.loaded["data.balance.balance"]
+        local spec
+        if stats then
+            for _,group in pairs(stats.enemies or {}) do
+                if type(group)=="table" and group[id] then spec=group[id] break end
+            end
+        end
+        p={rate=rate,pulse=pulse,period=period,fixed=fixed[id],speed=tonumber(spec and spec.speed),
+            ranged=spec and spec.ranged_attack~=nil,healer=id:find("shaman",1,true) or spec and spec.heal~=nil}
+        profiles[name]=p
+    end
+    if p.rate then return p.rate,true,nil,p end
+    if p.fixed then return p.fixed,true end
+    -- Compatibility fallback for units from unrecognized mods.
+    local h=e.health
+    local armor=max(0,min(.95,max(tonumber(h.armor) or 0,tonumber(h.magic_armor) or 0)))
+    if M.boss(e) then return max(.6,min(8,h.hp_max*.00055*(1-.25*armor))),true end
+    local speed=p.speed or tonumber(e.motion and e.motion.max_speed) or 40
+    local weight=(1-.4*armor)*max(.78,min(1.13,1+(40-speed)/190))
+    if p.ranged then weight=weight*.83 end
+    if p.healer then weight=weight*.55 end
+    return max(.03,min(1.2,h.hp_max*.001*weight)),true
+end
+local treeRecovery={2,2.15,2.35,2.6}
 local function base(e,units,roster)
     if not live(e) or e.tower or e.tower_holder or e.barrack then return end
     local h=e.health
-    if hostile(e) then
-        -- At most 3.6% over 30 s at typical HP. Bosses get more HP, a lower fraction.
-        if M.boss(e) then return max(.6,min(8,h.hp_max*.00055)),true end
-        local mitigation=max(0,min(.95,max(tonumber(h.armor) or 0,tonumber(h.magic_armor) or 0)))
-        local weight=1-.4*mitigation
-        if (e.template_name or ""):find("shaman",1,true) then weight=weight*.55 end
-        return max(.03,min(1.2,h.hp_max*.001*weight)),true
-    end
+    if hostile(e) then return hostileRate(e) end
     if e.hero then
         local level=type(e.hero)=="table" and tonumber(e.hero.level) or 1
         local profile=rates[e.template_name]
@@ -169,8 +255,18 @@ local function base(e,units,roster)
         local t=source and source.tower
         local r=min(1.8,max(.35,h.hp_max*.008))
         if (h.armor or 0)>=.35 then r=r*1.12 end
+        local id=e.template_name or ""
+        if (e.ranged and not (soldier and soldier.target_id)) or (t and t.type=="wildcat") then
+            r=r*.83
+        elseif id:find("paladin",1,true) or id:find("templar",1,true) or id:find("bear",1,true) then
+            r=min(3.8,h.hp_max*.0105)
+        elseif id:find("clone",1,true) or id:find("husk",1,true) then
+            r=r*.70
+        elseif h.hp_max>250 then
+            r=min(3,h.hp_max*.0055+.55)
+        end
         if t and t.type=="tree" then
-            r=min(3.2,1.35+h.hp_max*.0016)
+            r=treeRecovery[t.level or 1] or 2.6
         elseif t and t.type=="miners" and soldier.target_id then
             r=r+.12*min(4,t.level or 1)
         elseif t and t.type=="wildcat" and not soldier.target_id then
@@ -232,7 +328,11 @@ function M.limits(e,tier)
     local boss=M.boss(e)
     local lifetime=boss and (.14+.02*tier) or (.30+.05*tier)
     local burst=boss and (.06+.01*tier) or (.16+.02*tier)
-    return floor(hp*lifetime+.00001),floor(hp*burst+.00001)
+    local trait=M.trait(e)
+    -- Separate finite stamina against a permanent block. A fifth of
+    -- real damage replenishes it. External healing never refills it.
+    local reserve=trait and math.ceil(max(.9*hp,18*trait)) or 0
+    return floor(hp*lifetime+.00001),floor(hp*burst+.00001),reserve
 end
 local function account(R,store,e,s,now,dt,rate)
     local h=e.health
@@ -240,32 +340,45 @@ local function account(R,store,e,s,now,dt,rate)
     local removed=s.incoming or 0
     s.incoming=nil
     if not s.maxhp or s.maxhp~=maximum then
-        local total,burst=M.limits(e,store.level_difficulty)
+        local total,burst,reserve=M.limits(e,store.level_difficulty)
         local spent=s.spent or 0
         s.allowance=max(0,total-spent)
         s.burstLimit=burst
+        s.reserveMax=reserve
+        s.reserve=min(reserve,s.reserve or reserve)
         s.pool=min(burst,s.pool or burst)
     end
     -- Do not interfere with scripted transitions or rescale a changed health pool.
     if h.ignore_damage or h.invulnerable then return 0 end
+    if s.trait then s.reserve=min(s.reserveMax,s.reserve+.2*removed) end
     s.pool=min(s.burstLimit,s.pool+dt*s.burstLimit/8)
     if s.maxhp==maximum then
         local expected=max(1,s.hp-removed)
         local recovered=max(0,h.hp-expected)
+        -- The stock troll script may also inject 3/4 HP every half
+        -- second. Replace that pulse with our continuous equivalent.
+        if s.trait and recovered>0 and recovered<=s.trait.pulse and now>=(s.nativeAfter or 0) then
+            h.hp=expected
+            s.nativeAfter=now+s.trait.period*.7
+            recovered=0
+        end
         if recovered>0 then
             local allowed=min(recovered,floor(s.pool),s.allowance)
             h.hp=expected+allowed
             s.allowance=s.allowance-allowed
             s.pool=s.pool-allowed
             s.spent=(s.spent or 0)+allowed
-            s.suppressed=now+3
-            s.bank=0
+            if not s.trait then
+                s.suppressed=now+3
+                s.bank=0
+            end
             if R.trace and now>=(s.nextLog or 0) then
                 R.pack.trace.event(R,e,"enemy-heal",nil,string.format("requested=%d allowed=%d left=%d",recovered,allowed,s.allowance))
                 s.nextLog=now+2
             end
         end
     end
+    if s.trait then return s.reserve>=1 and s.trait.rate or 0 end
     if s.allowance<1 or now<(s.suppressed or 0) or s.pool<1 then return 0 end
     return rate
 end
@@ -288,7 +401,7 @@ function M.tick(R,store,dt)
     local units=store.entities
     for _,e in pairs(units) do
         if e.enemy and R.pressure and R.pressure>0 then R.pack.levels.spawn(R,e) end
-        local rate,foe,perk=base(e,units,R.roster)
+        local rate,foe,perk,trait=base(e,units,R.roster)
         local regen=type(e.regen)=="table" and e.regen
         if regen and type(regen.health)=="number" and regen.health~=0 then
             local owner=e.aura and e.ignore_base_regen and units[e.aura.source_id]
@@ -301,7 +414,7 @@ function M.tick(R,store,dt)
             local stamp=regen and regen.last_hit_ts
             local s=states[e]
             if not s then
-                s={bank=0,quiet=0}
+                s={bank=0,quiet=0,trait=trait,spent=0}
                 states[e]=s
             end
             if foe then rate=account(R,store,e,s,store.tick_ts,dt,rate) end
@@ -342,7 +455,12 @@ function M.tick(R,store,dt)
                 local rested=rounded(rate*multiplier)
                 local amount=s.bank+(rate+extra)*active+(rested-rate)*fast
                 local gain=floor(amount+1e-8)
-                if foe then
+                if foe and trait then
+                    gain=min(gain,floor(s.reserve),max(0,h.hp_max-h.hp))
+                    s.reserve=s.reserve-gain
+                    s.selfHealed=(s.selfHealed or 0)+gain
+                    if s.reserve<1 then s.rate=0 end
+                elseif foe then
                     gain=min(gain,s.allowance,floor(s.pool),max(0,h.hp_max-h.hp))
                     s.allowance=s.allowance-gain
                     s.pool=s.pool-gain
@@ -379,9 +497,17 @@ function M.draw(g,font,e,ru)
         end
         labels[key]=text
     end
+    if rate==0 then
+        local s=states and states[e]
+        local limited=s and (s.trait and s.reserve and s.reserve<1 or not s.trait and s.allowance and s.allowance<1)
+        if limited then text=ru and "лим." or "cap" else text=ru and "пауза" or "wait" end
+    end
     local w,h=font:getWidth(text),font:getHeight()
     local wide=e.health.hp_max>=1000
-    local scale=min(14.5/h,(wide and 24 or 31)/max(1,w))
+    local career=current and current.roster and current.roster[e]
+    local bonus=career and (career.bonus or 0)>0
+    local width=bonus and (wide and 18 or 22) or (wide and 24 or 31)
+    local scale=min(14.5/h,width/max(1,w))
     local x,y=(wide and 169 or 160)-w*scale,44.5-h*scale*.5
     if current and current.roster and current.roster[e] and g.rectangle then
         local rank,fraction=current.pack.service.progress(current,e)

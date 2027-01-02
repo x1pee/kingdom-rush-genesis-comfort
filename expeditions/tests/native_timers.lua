@@ -1,0 +1,63 @@
+-- Run a single native update in a fresh VM with no targets or renderer.
+-- Only powers and the cooldown read by the attack routine are under test.
+local fake={}
+local function no() return fake end
+setmetatable(fake,{__call=no,__index=no})
+fake.zmod=function() return 1 end
+local deps=[[exoskeleton klua.log klua.table klua.macros hump.signal achievements
+entity_db grid_db game_settings path_db sound_db script_utils utils klove.sso
+level_utils upgrades klua.vector wave_db klove.font_db klove.image_db features i18n]]
+for name in deps:gmatch("%S+") do package.loaded[name]=fake end
+love={graphics={}}
+package.loaded.scripts=setmetatable({},{__index=function(t,k) local x={} t[k]=x return x end})
+IS_KR6=true
+__CHAINED_SCRIPTS={}
+local data=balance()
+package.loaded["data.balance.balance"]=data
+local scripts=native()
+local stock=balance()
+cadence.install()
+local function list()
+    local a={}
+    for i=1,7 do
+        a[i]={ts=0,attack_delay_on_spawn=0,bullet_t="test",bullet="test",cooldown=42,
+            disabled=true,max_range=150,min_range=0,base_range=150,vis_flags=0,vis_bans=0,range=150}
+    end
+    return {cooldown=1000,list=a,range=150,attack_delay_on_spawn=0}
+end
+table.contains=function()return false end
+REF_W,REF_H=1024,768
+local n=0
+for _,kind in ipairs({"ranger","catapult","archers","sniper","tree"}) do
+    for rank=1,3 do
+        local e={id=1,template_name="tower_"..kind.."_lvl4",tower={level=4,type=kind,blocked=false,attack_delay_on_spawn=0},
+            powers={},attack_delay_on_spawn=0,attacks=list(),timed_attacks=list(),render={sprites=list().list},
+            pos={x=200,y=250},ui={},shooters_sids={},shooters_conts={{}},bows_sids={},front_shooters_sids={},
+            long_idle_pos={},tower_upgrade_persistent_data={},soldier_random_name_format="test",soldier_random_name_count=1,
+            barrack={soldiers={},spawn_soldier_interval=1}}
+        for _,k in ipairs({"skill_a","skill_b","skill_c","ultimate"}) do
+            local spec=stock.towers[kind][k] or {}
+            local cd=spec.cooldown
+            e.powers[k]={level=0,changed=false,cooldown=type(cd)=="table" and {unpack(cd)} or cd,
+                min_hp={1,1,1},bullets={"a","b","c"},range_factor={1,1,1}}
+        end
+        e.attacks.list[1].disabled=false
+        local slot=kind=="sniper" and "skill_b" or "skill_a"
+        local p=e.powers[slot]
+        p.level,p.changed=rank,true
+        if kind=="archers" then e.attacks.list[2].cooldown=15 end
+        cadence.apply(e)
+        local store={tick_ts=1,wave_group_number=1,entities={[1]=e},level_idx=1,level={},tick_length=1/30}
+        local co=coroutine.create(scripts["tower_"..kind].update)
+        debug.sethook(co,function() error("update did not yield") end,"",100000)
+        local ok,err=coroutine.resume(co,e,store)
+        debug.sethook(co)
+        assert(ok,tostring(err))
+        assert(not p.changed,kind.." did not consume rank")
+        local attack=kind=="tree" and e.timed_attacks.list[1] or e.attacks.list[2]
+        local expected=kind=="archers" and 16-rank or data.towers[kind][slot].cooldown[rank]
+        assert(attack.cooldown==expected,kind.." timer "..tostring(attack.cooldown))
+        n=n+1
+    end
+end
+return "Native tower rank updates "..n

@@ -21,7 +21,7 @@ setup = r"""
 FPS, F_FRIEND, F_ENEMY, GAME_MODE_CAMPAIGN = 30, 1, 2, 1
 local stats=balance()
 package.loaded["strings.ru"]=russian()
-package.loaded["strings.en"]={}
+package.loaded["strings.en"]=english()
 local loc=locale()
 package.loaded.i18n=loc
 loc.load_locale("en")
@@ -62,7 +62,7 @@ local mod=(function()
 checks = r"""
 end)()
 local R=mod.expedition
-assert(R.version=="0.9.4" and not R.frontier and not R.mission)
+assert(R.version=="0.9.5" and not R.frontier and not R.mission)
 local M=R.pack.recovery
 mod:init()
 mod:init()
@@ -257,5 +257,10 @@ exact,fail=false,true video()
 assert(width==3440 and x==0 and flags.borderless and flags.vsync)
 return "OK - 15 heroes x 2 levels, combat/idle/movement, pause, fractional HP, cap, death, restart, allies, HUD and borderless startup"
 """
-checks = checks.replace('local total=0', "do\n" + (root / "tests/tactics.lua").read_text("utf8") + "\n" + (root / "tests/all_units.lua").read_text("utf8") + "\nend\ns=battle()\nlocal total=0")
-print(run(game, setup + build + checks, [("balance", "kr6/data/balance/balance.lua"),("locale","all/i18n.lua"),("russian","_assets/kr6-desktop/strings/ru.lua")]))
+checks = checks.replace('local total=0', "do\n" + (root / "tests/cadence.lua").read_text("utf8") + "\nend\ndo\n" + (root / "tests/tactics.lua").read_text("utf8") + "\n" + (root / "tests/all_units.lua").read_text("utf8") + "\nend\ns=battle()\nlocal total=0")
+print(run(game, setup + build + checks, [("balance", "kr6/data/balance/balance.lua"),("locale","all/i18n.lua"),("russian","_assets/kr6-desktop/strings/ru.lua"),("english","_assets/kr6-desktop/strings/en.lua"),("tower_menus","kr6/data/tower_menus_data.lua")]))
+
+# Isolate the installed tower routines from the HUD test fixtures.
+native_checks = ("FPS=30\nlocal cadence=(function()\n" + (root / "cadence.lua").read_text("utf8")
+                 + "\nend)()\n" + (root / "tests/native_timers.lua").read_text("utf8"))
+print(run(game, native_checks, [("balance", "kr6/data/balance/balance.lua"), ("native", "kr6/scripts_game.lua")]))
