@@ -1525,7 +1525,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.9.7"}
+local R={pack={},failed={},version="0.9.8"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -2916,6 +2916,965 @@ return M
 
 end)()
 
+R.pack.line=(function()
+-- The primary opponent remains owned by the native knight controller.
+-- The extra opponent uses the normal enemy blocker list, so it can also
+-- attack the knight. Never lend a blocker to flying or unblockable units.
+local M={}
+local band=require("bit").band
+local function release(e,f)
+    local list=f.enemy and f.enemy.blockers
+    if list then
+        for i=#list,1,-1 do
+            if list[i]==e.id then table.remove(list,i) end
+        end
+    end
+end
+local function alive(e)
+    return e and e.pos and e.health and not e.pending_removal and not e.health.dead and e.health.hp>0
+end
+local function free(e)
+    return alive(e) and not (e.unit and e.unit.is_stunned)
+        and not e.in_cinematic and not (e.render and e.render.hidden)
+end
+local function blockable(f)
+    local en=f.enemy
+    local v=f.vis or {}
+    return en and en.blockers and en.can_be_blocked~=false and en.max_blockers~=0
+        and not f.health.ignore_damage and not f.health.invulnerable
+        and band(v.flags or 0,F_FLYING or 0)==0 and band(v.flags or 0,F_CLIFF or 0)==0
+        and band(v.bans or 0,F_BLOCK or 0)==0 and free(f)
+end
+local function gap(e,f)
+    return (e.pos.x-f.pos.x)^2+((e.pos.y-f.pos.y)/.7)^2
+end
+local function knight(e,units)
+    local t=e.soldier and units[e.soldier.tower_id]
+    if not (t and t.tower and t.tower.type=="knights" and t.tower.level==4)
+        and e.template_name~="soldier_knights_lvl4" then return end
+    local u=e.powers and e.powers.ultimate
+    local a=e.timed_attacks and e.timed_attacks.list and e.timed_attacks.list[2]
+    -- Only a learned ultimate enables the second engagement.
+    if not (u and (u.level or 0)>0) then return end
+    if a then a.disabled,a.hp_trigger=true,-1 end
+    local main=units[e.soldier.target_id]
+    if not free(e) or not main or not main.enemy or not alive(main)
+        or e.nav_rally and e.nav_rally.new or e.motion and e.motion.arrived==false
+        or t and (t.pending_removal or t.tower.sell or t.tower.destroy)
+        or gap(e,main)>64^2 then return end
+    return main
+end
+function M.start(R)
+    R.pairs2,R.nextPair={},0
+    local U=package.loaded.utils
+    if U and U.unblock_all and U.unblock_all~=M.clear then
+        local native=U.unblock_all
+        M.clear=function(st,f,...)
+            if R.battle==st and f and f._secondKnight then
+                local k=f._secondKnight
+                release(k,f)
+                f._secondKnight,R.pairs2[k]=nil,nil
+            end
+            return native(st,f,...)
+        end
+        U.unblock_all=M.clear
+    end
+end
+function M.tick(R,st)
+    local units=st.entities
+    for e,f in pairs(R.pairs2) do
+        if units[e.id]~=e or units[f.id]~=f or not knight(e,units) or not blockable(f)
+            or e.soldier.target_id==f.id or gap(e,f)>48^2 or f.enemy.blockers[1]~=e.id then
+            if e.soldier.target_id~=f.id then release(e,f) end
+            R.pairs2[e],f._secondKnight=nil,nil
+        end
+    end
+    if st.tick_ts<R.nextPair then return end
+    R.nextPair=st.tick_ts+.08
+    local knights,foes
+    for _,e in pairs(units) do
+        if e.soldier and not e.enemy and not R.pairs2[e] and knight(e,units) then
+            knights=knights or {}
+            knights[#knights+1]=e
+        end
+    end
+    if not knights then return end
+    foes={}
+    for _,f in pairs(units) do
+        if f.enemy and f.enemy.blockers and not next(f.enemy.blockers) and blockable(f) then
+            foes[#foes+1]=f
+        end
+    end
+    for _,e in ipairs(knights) do
+        local best,dist=nil,35^2
+        for _,f in ipairs(foes) do
+            if f.id~=e.soldier.target_id and not next(f.enemy.blockers) then
+                local d=gap(e,f)
+                if d<dist and (not e.nav_grid or not R.pack.lane or R.pack.lane.clear(e,e.pos,f.pos)) then
+                    best,dist=f,d
+                end
+            end
+        end
+        if best then
+            best.enemy.blockers[1]=e.id
+            R.pairs2[e],best._secondKnight=best,e
+        end
+    end
+end
+return M
+
+end)()
+
+R.pack.fourth=(function()
+-- Fourth branches live on the deployed tower. Native power indices, rank
+-- progression, pricing and all player data are deliberately left alone.
+local M={spec={}}
+local min,max,floor=math.min,math.max,math.floor
+local band=require("bit").band
+local function branch(id,ru,en,cost,power,desc,english)
+    local s={ru=ru,en=en,cost=cost,power=power,desc={},english={}}
+    for i,n in ipairs(power) do
+        s.desc[i]=desc:gsub("#",tostring(n))
+        s.english[i]=english:gsub("#",tostring(n))
+    end
+    M.spec[id]=s
+end
+branch("archers","Огненные стрелы","Fire Arrows",{120,140,160},{3,6,9},
+    "Стрелы поджигают цель на 2 с. Огонь наносит # чистого урона каждые 0,5 с. Попадания продлевают горение.",
+    "Arrows burn the target for 2s, dealing # true damage every 0.5s. Further hits refresh the burn.")
+branch("ranger","Охотничья метка","Hunter's Mark",{110,130,150},{16,32,48},
+    "Стрела метит добычу на 6 с. Цели без метки получают ещё # физического урона.",
+    "Arrows mark their prey for 6s. Unmarked foes take # extra physical damage.")
+branch("crossbows","Раскол души","Soul Fracture",{140,160,180},{8,16,24},
+    "Раз в секунду болт наносит до # чистого урона. Бонус растёт с ранами цели и достигает предела при 50% здоровья.",
+    "Once per second, bolts deal up to # extra true damage as the victim loses health. Full force at half health or less.")
+branch("sniper","Бронебойная пуля","Armor Piercer",{120,150,180},{22,44,66},
+    "Раз в 3 с враг в броне получает ещё # чистого урона. При броне от 50% бонус удваивается.",
+    "Once every 3s, hitting an armored foe deals # extra true damage. The bonus doubles against 50% armor or more.")
+branch("catapult","Камнепад","Rockfall",{140,170,200},{14,28,42},
+    "Раз в 5 с на место удара падают три камня по # физического урона. Все три могут попасть в одного врага.",
+    "Every 5s, three rocks rain down near the impact for # physical damage each. A lone enemy can take all three.")
+branch("culverine","Рикошет","Bank Shot",{100,125,150},{30,60,90},
+    "Раз в 3 с ядро отскакивает за край взрыва и наносит # физического урона дальнему наземному врагу.",
+    "Every 3s, a cannonball skips past the blast and deals # physical damage to a distant ground enemy.")
+branch("wizard","Цепная молния","Chain Lightning",{140,170,200},{16,32,48},
+    "Раз в 4 с молния перескакивает с цели ещё на трёх врагов. Каждый разряд наносит # магического урона.",
+    "Every 4s, lightning jumps from the target to up to three more foes, dealing # magic damage per jump.")
+branch("forger","Закалка","Tempered Steel",{100,125,150},{9,18,27},
+    "Кузнец на 4 с закаляет оружие бойца, который сдерживает цель. Удары бойца наносят ещё # чистого урона раз в секунду.",
+    "Tempers the weapon of the ally blocking the target for 4s. Their attacks deal # extra true damage once per second.")
+branch("alchemist","Гремучая смесь","Volatile Brew",{125,150,175},{25,50,75},
+    "Раз в 3 с алхимик помечает врага на 4 с. Следующий удар союзника взрывает смесь и наносит цели # магического урона.",
+    "Every 3s, coats an enemy for 4s. The next allied hit detonates the brew for # magic damage to that target.")
+branch("sunray_master","Затмение","Eclipse",{115,135,155},{6,12,18},
+    "Раз в 1,5 с вспышка тени наносит ещё # чистого урона. Враги с сопротивлением магии получают вдвое больше.",
+    "Every 1.5s, a shadow flash deals # extra true damage. Enemies with magic resistance take twice as much.")
+branch("light_priestess","Воздаяние","Retribution",{130,155,180},{18,36,54},
+    "Раз в 2 с жрица наносит ещё # магического урона врагу, ранившему союзника за последние 5 с.",
+    "Every 2s, the priestess deals # extra magic damage to a foe that wounded an ally in the last 5s.")
+branch("tree","Живица","Healing Sap",{110,135,160},{22,44,66},
+    "Раз в 3 с живица восстанавливает # здоровья самому раненому союзнику рядом с местом удара.",
+    "Every 3s, healing sap restores # health to the most wounded ally near the impact.")
+branch("knights","Ответный удар","Riposte",{110,130,150},{6,12,18},
+    "Получив урон вблизи, рыцарь отвечает ударом на # физического урона. Каждый рыцарь может ответить раз в 1,5 с.",
+    "A knight wounded at close range strikes back for # physical damage. Each knight can riposte once every 1.5s.")
+branch("elven_barrack","Парный выстрел","Twin Shot",{110,130,150},{18,36,54},
+    "Раз в 2 с лучник с башни поддерживает атаку эльфа. Стрела наносит # физического урона соседнему врагу.",
+    "Once every 2s, an elven hit calls a second archer to shoot a nearby foe for # physical damage.")
+branch("wildcat","Одинокая добыча","Lone Prey",{100,125,150},{12,24,36},
+    "Раз в 1,5 с охотницы наносят ещё # чистого урона, если рядом с жертвой нет других врагов.",
+    "Once every 1.5s, the hunters deal # extra true damage if no other enemies are close to their prey.")
+branch("owl","Ночной дозор","Night Watch",{130,155,180},{8,16,24},
+    "Раз в 1,5 с всадница наносит ещё # чистого урона врагу вне ближнего боя. Летающие враги получают вдвое больше.",
+    "Once every 1.5s, a rider deals # extra true damage to an unblocked foe. Flying targets take twice as much.")
+branch("miners","Золотая кирка","Golden Pick",{100,120,140},{5,10,15},
+    "Раз в секунду кирка наносит ещё # физического урона. Каждая сотня монет в запасе добавляет столько же, до трёх раз.",
+    "Once per second, a pick deals # extra physical damage. Each 100 gold in reserve adds that much again, up to three times.")
+
+local function weak() return setmetatable({},{__mode="k"}) end
+function M.start(R,st)
+    R.fourth={store=st,clock=weak(),marks=weak(),wounds=weak(),steel=weak(),
+        brew=weak(),fires={},events={},fx={}}
+end
+local function active(st,e)
+    local t=e and e.tower
+    return type(t)=="table" and e._fourth and M.spec[t.type] and M.spec[t.type].power[e._fourth]
+        and st.entities[e.id]==e and not e.pending_removal and not t.sell and not t.destroy
+        and not t.blocked and not e.enemy and (tonumber(t.level) or 0)>=4
+end
+local function live(st,e)
+    local h=e and e.health
+    return h and e.pos and st.entities[e.id]==e and not (h.dead or e.pending_removal or e.in_cinematic)
+        and h.hp and h.hp>0 and h.hp_max and h.hp_max>0 and not (e.render and e.render.hidden)
+end
+local function friend(st,e)
+    return live(st,e) and not e.enemy and (e.soldier or e.hero or e.reinforcement or e.summon)
+        and not (type(e.hero)=="table" and e.hero.disabled)
+end
+local function foe(st,e)
+    return live(st,e) and e.enemy and not (e.health.ignore_damage or e.health.invulnerable)
+end
+local function flying(e) return band(e.vis and e.vis.flags or 0,F_FLYING or 0)~=0 end
+local function blocked(e)
+    local b=type(e.enemy)=="table" and e.enemy.blockers
+    return b and next(b)~=nil
+end
+local function gap(a,b)
+    return (a.x-b.x)^2+((a.y-b.y)/.7)^2
+end
+local function point(a) return {x=a.x,y=a.y} end
+-- Native attacks can hit even without a path. Newly selected secondary
+-- targets must also be on a valid lane, visible to this kind of attack.
+local function eligible(st,e,ground)
+    local n,v=e.nav_path,e.vis
+    if not (n and n.pi and n.ni and v and foe(st,e)) or ground and flying(e)
+        or band(v.bans or 0,ground and F_AREA or F_RANGED or 0)~=0 then return false end
+    local path=package.loaded.path_db
+    return not (path and path.is_node_valid) or path:is_node_valid(n.pi,n.ni)
+end
+-- Lazily build a single candidate list per simulation instant, and only
+-- after a proc. Never run a full entity scan in the ordinary update loop.
+local function other(s,p,range,skip,ground,outer)
+    local st=s.store
+    if s.scan~=st.tick_ts then
+        s.scan,s.enemies=st.tick_ts,{}
+        for _,e in pairs(st.entities) do
+            if e.enemy and e.pos then s.enemies[#s.enemies+1]=e end
+        end
+    end
+    local best,d2
+    for _,e in ipairs(s.enemies) do
+        local d=gap(e.pos,p)
+        if d<=range^2 and not skip[e] and (not outer or d>outer^2)
+            and (not best or (outer and d>d2 or not outer and d<d2) or d==d2 and e.id<best.id)
+            and eligible(st,e,ground) then best,d2=e,d end
+    end
+    return best
+end
+local function ready(s,key,delay)
+    local now=s.store.tick_ts
+    if (s.clock[key] or 0)>now+1e-6 then return false end
+    s.clock[key]=now+delay
+    return true
+end
+local function flash(s,e,kind,from)
+    if #s.fx>=80 then return end
+    local o=e.unit and e.unit.hit_offset or {}
+    s.fx[#s.fx+1]={at=s.store.tick_ts,kind=kind,from=from and point(from),
+        pos={x=e.pos.x+(o.x or 0),y=e.pos.y+(o.y or 12)}}
+end
+-- Do not append to the damage queue while health or the meter walks it.
+local secondary={wizard=true,elven_barrack=true,culverine=true}
+local function later(s,t,e,n,dt,from,delay)
+    local a=s.events
+    a[#a+1]={t=t,e=e,n=n,dt=dt,from=from and point(from),at=s.store.tick_ts+(delay or 0)}
+end
+local function deal(s,t,e,n,dt,from)
+    local st,db=s.store,package.loaded.entity_db
+    if not (db and db.create_entity and st.damage_queue and active(st,t) and foe(st,e)) then return end
+    local d=db:create_entity("damage")
+    d.target_id,d.source_id,d.xp_dest_id=e.id,t.id,t.id
+    d.damage_type,d.value,d._fourthBonus=dt,n,true
+    st.damage_queue[#st.damage_queue+1]=d
+    flash(s,e,t.tower.type,from)
+end
+
+local function actor(st,d)
+    local src=st.entities[d.source_id]
+    if not src or src.enemy or src.soldier or src.hero or src.tower then return src end
+    local c=src.bullet or src.modifier or src.aura
+    return type(c)=="table" and st.entities[c.source_id] or src
+end
+local function hurt(s,target,src)
+    local st=s.store
+    if not (friend(st,target) and foe(st,src)) then return end
+    s.wounds[src]=st.tick_ts+5
+    local soldier=target.soldier
+    local t=type(soldier)=="table" and st.entities[soldier.tower_id]
+    if active(st,t) and t.tower.type=="knights" and gap(target.pos,src.pos)<=60^2
+        and not flying(src) and ready(s,target,1.5) then
+        later(s,t,src,M.spec.knights.power[t._fourth],DAMAGE_PHYSICAL,target.pos)
+    end
+end
+local function assist(s,target,src,t)
+    local st=s.store
+    local steel=src and s.steel[src]
+    if steel and steel.untilTs>=st.tick_ts and active(st,steel.t) and friend(st,src)
+        and st.tick_ts>=(steel.next or 0) then
+        steel.next=st.tick_ts+1
+        later(s,steel.t,target,steel.n,DAMAGE_TRUE,src.pos)
+    end
+    local brew=s.brew[target]
+    if brew and (t and not t.enemy and (t.tower or t.hero) or friend(st,src)) then
+        for tower,mix in pairs(brew) do
+            if mix.untilTs<st.tick_ts or not active(st,tower) then brew[tower]=nil
+            elseif t~=tower then
+                later(s,tower,target,mix.n,DAMAGE_MAGICAL)
+                brew[tower]=nil
+            end
+        end
+        if not next(brew) then s.brew[target]=nil end
+    end
+end
+local function sap(s,t,e,n)
+    local st=s.store
+    local best,f
+    for _,u in pairs(st.entities) do
+        if friend(st,u) and u.health.hp<u.health.hp_max and gap(u.pos,e.pos)<=130^2 then
+            local q=u.health.hp/u.health.hp_max
+            if not best or q<f or q==f and u.id<best.id then best,f=u,q end
+        end
+    end
+    if best then
+        best.health.hp=min(best.health.hp_max,best.health.hp+n)
+        flash(s,best,"tree",e.pos)
+    else s.clock[t]=st.tick_ts+.4 end
+end
+local function cast(s,t,e)
+    local st=s.store
+    local now,k=st.tick_ts,t.tower.type
+    local n=M.spec[k].power[t._fourth]
+    local h=e.health
+    if k=="archers" then
+        local fires=s.fires[t] or {}
+        s.fires[t]=fires
+        local f=fires[e] or {next=now+.5}
+        f.untilTs,f.n=now+2,n
+        fires[e]=f
+    elseif k=="ranger" then
+        local marks=s.marks[t] or weak()
+        s.marks[t]=marks
+        if (marks[e] or 0)<=now then
+            marks[e]=now+6
+            later(s,t,e,n,DAMAGE_PHYSICAL)
+        end
+    elseif k=="crossbows" and ready(s,t,1) then
+        later(s,t,e,max(1,floor(n*min(1,2*(1-h.hp/h.hp_max))+.5)),DAMAGE_TRUE)
+    elseif k=="sniper" and (h.armor or 0)>0 and ready(s,t,3) then
+        later(s,t,e,h.armor>=.5 and n*2 or n,DAMAGE_TRUE)
+    elseif k=="catapult" and ready(s,t,5) then
+        -- Reacquire at each impact around a fixed point, never follow a
+        -- fast enemy down the lane. Spread the first three rocks if possible.
+        local group={p=point(e.pos),seen={}}
+        for i=1,3 do
+            later(s,t,nil,n,DAMAGE_PHYSICAL,nil,i*.35)
+            s.events[#s.events].rocks=group
+        end
+    elseif k=="culverine" and ready(s,t,3) then
+        local v=other(s,e.pos,145,{[e]=true},true,55)
+        if v then later(s,t,v,n,DAMAGE_PHYSICAL,e.pos) else s.clock[t]=now+.25 end
+    elseif k=="wizard" and ready(s,t,4) then
+        local skip,last={[e]=true},e
+        for i=1,3 do
+            local v=other(s,last.pos,85,skip)
+            if not v then
+                if i==1 then s.clock[t]=now+.25 end
+                break
+            end
+            later(s,t,v,n,DAMAGE_MAGICAL,last.pos,(i-1)*.09)
+            skip[v],last=true,v
+        end
+    elseif k=="forger" and blocked(e) then
+        local u=st.entities[e.enemy.blockers[1]]
+        if friend(st,u) then
+            local a=s.steel[u]
+            if not a or a.untilTs<now or a.n<=n or not active(st,a.t) then
+                s.steel[u]={t=t,n=n,untilTs=now+4,next=a and a.next}
+                if not a or a.untilTs<now then flash(s,u,k,e.pos) end
+            end
+        end
+    elseif k=="alchemist" and ready(s,t,3) then
+        local brew=s.brew[e] or {}
+        s.brew[e]=brew
+        brew[t]={n=n,untilTs=now+4}
+        flash(s,e,k)
+    elseif k=="sunray_master" and ready(s,t,1.5) then
+        later(s,t,e,(h.magic_armor or 0)>0 and 2*n or n,DAMAGE_TRUE)
+    elseif k=="light_priestess" and (s.wounds[e] or -1)>=now and ready(s,t,2) then
+        later(s,t,e,n,DAMAGE_MAGICAL)
+    elseif k=="tree" and ready(s,t,3) then
+        sap(s,t,e,n)
+    elseif k=="elven_barrack" and ready(s,t,2) then
+        local v=other(s,e.pos,100,{[e]=true})
+        if v then later(s,t,v,n,DAMAGE_PHYSICAL,t.pos) else s.clock[t]=now+.25 end
+    elseif k=="wildcat" and ready(s,t,1.5) then
+        if not other(s,e.pos,55,{[e]=true}) then later(s,t,e,n,DAMAGE_TRUE)
+        else s.clock[t]=now+.3 end
+    elseif k=="owl" and not blocked(e) and ready(s,t,1.5) then
+        later(s,t,e,flying(e) and 2*n or n,DAMAGE_TRUE)
+    elseif k=="miners" and ready(s,t,1) then
+        local stacks=min(3,max(0,floor((st.player_gold or 0)/100)))
+        later(s,t,e,n*(1+stacks),DAMAGE_PHYSICAL)
+    end
+end
+function M.hit(R,st,d,n,owner)
+    local s=R.fourth
+    if not s or s.store~=st or st.paused or st.game_over or d._fourthBonus or n<=0 then return end
+    local e=st.entities[d.target_id]
+    if not e then return end
+    local src=actor(st,d)
+    if not e.enemy then return hurt(s,e,src) end
+    local t=owner or st.entities[d.xp_dest_id] or src
+    if t and type(t.soldier)=="table" and not t.hero then t=st.entities[t.soldier.tower_id] or t end
+    if not foe(st,e) then
+        -- A lethal impact can still scatter rocks or start a chain.
+        if not (e.pos and e.health and (e.health.dead or e.health.hp<=0) and active(st,t)) then return end
+        local k=t.tower.type
+        if k~="catapult" and k~="culverine" and k~="wizard" and k~="tree" and k~="elven_barrack" then return end
+    else
+        assist(s,e,src,t)
+    end
+    if active(st,t) then cast(s,t,e) end
+end
+function M.tick(R,st,dt)
+    local s=R.fourth
+    if not s or s.store~=st or st.paused or st.game_over then return end
+    local now=st.tick_ts
+    for i=#s.fx,1,-1 do
+        if now-s.fx[i].at>=.4 then
+            s.fx[i]=s.fx[#s.fx]
+            s.fx[#s.fx]=nil
+        end
+    end
+    for t,fires in pairs(s.fires) do
+        if active(st,t) then
+            for e,f in pairs(fires) do
+                if foe(st,e) then
+                    while f.next<=min(now,f.untilTs)+1e-6 do
+                        deal(s,t,e,f.n,DAMAGE_TRUE)
+                        f.next=f.next+.5
+                    end
+                else fires[e]=nil end
+                if f.next>f.untilTs+1e-6 and now>=f.untilTs then fires[e]=nil end
+            end
+        end
+        if not active(st,t) or not next(fires) then s.fires[t]=nil end
+    end
+    local left=0
+    for i=1,#s.events do
+        local a=s.events[i]
+        if active(st,a.t) then
+            if now+1e-6<a.at then
+                left=left+1
+                s.events[left]=a
+            else
+                if a.rocks then
+                    local g=a.rocks
+                    a.e=other(s,g.p,90,g.seen,true)
+                    if not a.e then
+                        g.seen={}
+                        a.e=other(s,g.p,90,g.seen,true)
+                    end
+                    if a.e then g.seen[a.e]=true end
+                end
+                -- A jump can land several ticks after it was selected.
+                -- A burrowing or otherwise hidden enemy may have left the lane.
+                local k=a.t.tower.type
+                if a.e and (not secondary[k] or eligible(st,a.e,k=="culverine")) then
+                    deal(s,a.t,a.e,a.n,a.dt,a.from)
+                end
+            end
+        end
+    end
+    for i=#s.events,left+1,-1 do s.events[i]=nil end
+end
+
+-- Transient world feedback. No extra sprite sheets, actors or simulation
+-- callbacks. Positions are snapshots so flashes cannot retain removed units.
+local ink={
+    ranger={165,246,98},crossbows={213,128,255},sniper={255,202,105},
+    catapult={218,173,124},culverine={255,152,74},wizard={125,221,255},
+    forger={107,238,245},alchemist={179,250,86},sunray_master={197,129,247},
+    light_priestess={255,240,129},tree={93,249,148},knights={151,204,255},
+    elven_barrack={203,255,162},wildcat={252,119,76},owl={170,189,255},miners={255,212,61},
+}
+function M.draw(R,game)
+    local s,gui=R.fourth,game.game_gui
+    if not s or #s.fx==0 or s.store~=game.store or not gui or not gui.g2s
+        or gui.gui_hud_hidden or s.store.game_over then return end
+    local g=love.graphics
+    local z=(game.game_scale or 1)*(game.camera and game.camera.zoom or 1)
+    if z<=0 then return end
+    for _,v in ipairs(s.fx) do
+        local p=(s.store.tick_ts-v.at)/.4
+        if p>=0 and p<1 then
+            local x,y=gui:g2s(v.pos)
+            local k,c,a=v.kind,ink[v.kind],245*(1-p*p)
+            local r=(4+7*p)*z
+            g.setLineWidth(1.7*z)
+            if k=="archers" then
+                y=y-9*z*p
+                g.setColor(226,66,21,a)
+                g.polygon("fill",x-5*z,y,x-5*z,y-8*z,x-2*z,y-6*z,x+z,y-15*z,x+6*z,y-3*z,x+3*z,y+3*z,x-2*z,y+3*z)
+                g.setColor(255,215,56,a)
+                g.polygon("fill",x-3*z,y+z,x+z,y-8*z,x+3*z,y+z,x,y+3*z)
+            else
+                g.setColor(c[1],c[2],c[3],a)
+                if v.from and p<.58 then
+                    local u,w=gui:g2s(v.from)
+                    w=w-(k=="elven_barrack" and 36 or 12)*z
+                    if k=="wizard" then
+                        g.line(u,w,u*.64+x*.36,w*.64+y*.36-6*z,u*.4+x*.6,w*.4+y*.6+5*z,x,y)
+                    elseif k=="culverine" then
+                        g.line(u,w,(u+x)*.5,(w+y)*.5-16*z,x,y)
+                    else g.line(u,w,x,y) end
+                end
+                if k=="tree" then
+                    y=y-p*14*z
+                    g.setLineWidth(3*z)
+                    g.line(x-5*z,y,x+5*z,y)
+                    g.line(x,y-5*z,x,y+5*z)
+                elseif k=="wildcat" or k=="knights" then
+                    for i=-1,1 do g.line(x-r+i*4*z,y+r,x+r+i*4*z,y-r) end
+                elseif k=="catapult" then
+                    g.line(x+3*z,y-25*z*(1-p),x,y)
+                    g.ellipse("line",x,y,r*1.35,r*.55,12)
+                elseif k=="ranger" or k=="sniper" then
+                    g.circle("line",x,y,r,16)
+                    g.line(x-r-3*z,y,x-r+3*z,y)
+                    g.line(x+r-3*z,y,x+r+3*z,y)
+                elseif k=="sunray_master" or k=="owl" then
+                    g.circle("fill",x,y,r,16)
+                    g.setColor(58,30,87,a)
+                    g.circle("fill",x-r*.24,y-r*.22,r*.84,16)
+                else
+                    g.polygon("line",x,y-r,x+r*.65,y,x,y+r,x-r*.65,y)
+                    g.setColor(255,253,218,a)
+                    g.circle("fill",x,y,2*z,8)
+                end
+            end
+        end
+    end
+end
+return M
+
+end)()
+
+R.pack.crests=(function()
+-- Small original emblems drawn in the native upgrade button's local space.
+local M={}
+local tint={
+    archers={173,51,17},ranger={32,111,63},crossbows={103,48,147},sniper={42,84,125},
+    catapult={159,75,31},culverine={33,82,121},wizard={60,50,170},forger={151,43,32},
+    alchemist={28,111,73},sunray_master={167,68,29},light_priestess={61,104,161},
+    tree={49,115,31},knights={38,82,144},elven_barrack={29,115,86},wildcat={120,37,43},
+    owl={68,58,139},miners={107,63,33}
+}
+local ink={32,17,28}
+local ice={160,233,255}
+local snow={255,253,216}
+local gold={255,194,41}
+local fire={255,83,21}
+local leaf={130,229,57}
+local mesh={}
+function M.draw(g,kind,x,y,size,disabled)
+    g.translate(x,y)
+    g.scale(size/56,size/56)
+    local f=disabled and .52 or 1
+    local function color(c)
+        g.setColor(c[1]*f,c[2]*f,c[3]*f,255)
+    end
+    local function dot(c,x1,y1,r)
+        color(c) g.circle("fill",x1,y1,r,28)
+    end
+    local function stroke(c,width,...)
+        color(ink) g.setLineWidth(width+2.6) g.line(...)
+        color(c) g.setLineWidth(width) g.line(...)
+    end
+    local shapes=mesh[kind] or {}
+    mesh[kind]=shapes
+    local nextShape=0
+    local function shape(c,...)
+        color(c)
+        nextShape=nextShape+1
+        local parts=shapes[nextShape]
+        if parts==nil and love and love.math and love.math.triangulate then
+            local ok,list=pcall(love.math.triangulate,{...})
+            parts=ok and list or false
+            shapes[nextShape]=parts
+        end
+        if parts then
+            for _,tri in ipairs(parts) do g.polygon("fill",unpack(tri)) end
+        else
+            g.polygon("fill",...)
+        end
+        color(ink) g.setLineWidth(1.45) g.polygon("line",...)
+    end
+    local function arrow(h)
+        stroke(gold,3,-11+h,11+h,9+h,-9+h)
+        shape(snow,4+h,-12+h,15+h,-15+h,12+h,-4+h)
+        shape(ice,-14+h,7+h,-8+h,6+h,-6+h,9+h,-7+h,14+h,-15+h,15+h)
+    end
+    local function shield()
+        shape(ice,-14,-9,0,-15,14,-9,11,6,0,16,-11,6)
+        shape({54,118,184},-10,-7,0,-11,10,-7,8,4,0,11,-8,4)
+        stroke(snow,2,-7,-5,-2,-7)
+    end
+    dot(ink,0,0,25)
+    dot({97,93,123},0,0,23.6)
+    dot({218,217,244},0,-1.7,22.4)
+    dot(ink,0,0,21.3)
+    local c=tint[kind] or ice
+    dot({c[1]*.6,c[2]*.55,c[3]*.71},0,0,20)
+    dot(c,0,-1.6,18.25)
+    color({255,247,234}) g.setLineWidth(1.7)
+    g.line(-16,-16,-10,-20,-6,-21)
+    g.line(9,20,13,18)
+    color({255,235,191}) g.setLineWidth(1)
+    g.line(-15,-9,-11,-13,-7,-15)
+    if kind=="archers" then
+        shape(fire,-16,3,-14,-11,-7,-5,-4,-17,4,-7,9,2,5,12,-7,13)
+        dot(gold,-6,3,7) dot(snow,-6,4,3.8) arrow(1)
+    elseif kind=="ranger" then
+        dot(ink,0,0,14) dot(gold,0,0,12) dot(ink,0,0,9) dot(fire,0,0,6)
+        for _,d in ipairs({-1,1}) do
+            stroke(snow,2.4,0,d*16,0,d*8) stroke(snow,2.4,d*16,0,d*8,0)
+        end
+        dot(snow,0,0,2.5)
+    elseif kind=="crossbows" then
+        shape(snow,-13,-6,-6,-13,6,-13,14,-5,12,4,6,7,5,13,-5,13,-6,7,-13,4)
+        dot(ink,-6,-1,4) dot(ink,6,-1,4)
+        stroke(ice,1,1,-14,-2,-7,2,-5,-1,5)
+    elseif kind=="sniper" then
+        shield() dot(ink,0,1,6) stroke(gold,6,-12,9,9,-4) dot(snow,10,-5,3)
+    elseif kind=="catapult" then
+        for _,p in ipairs({{-10,2},{6,9},{7,-7}}) do
+            local a,b=p[1],p[2]
+            stroke(gold,2,a+5,b-8,a,b)
+            shape({219,174,113},a-6,b-1,a-2,b-6,a+5,b-4,a+6,b+2,a+1,b+6,a-5,b+4)
+            dot(snow,a-1,b-2,2)
+        end
+    elseif kind=="culverine" then
+        stroke(gold,3,-15,-7,-5,12,9,-8) dot(ink,9,-8,8) dot(ice,7,-10,3.3)
+    elseif kind=="wizard" then
+        shape(ice,1,-17,-12,3,1,2,-5,18,14,-5,3,-4,9,-17)
+        stroke(snow,2,1,-7,-3,0,6,-1,2,5)
+    elseif kind=="forger" then
+        shield() stroke(gold,4,-6,13,6,-7)
+        shape(snow,-5,-11,0,-17,16,-8,12,0)
+    elseif kind=="alchemist" then
+        shape(ice,-5,-13,5,-13,5,-5,14,9,10,14,-10,14,-14,9,-5,-5)
+        shape(leaf,-6,1,6,1,11,10,-10,10)
+        stroke(gold,3,-6,-13,6,-13) dot(snow,3,5,2) dot(gold,11,-8,3)
+    elseif kind=="sunray_master" then
+        for i=0,7 do
+            local a=i*math.pi*.25
+            stroke(gold,2,math.cos(a)*12,math.sin(a)*12,math.cos(a)*16,math.sin(a)*16)
+        end
+        dot(gold,0,0,12) dot(ink,2,-1,10) dot(snow,-8,7,3)
+    elseif kind=="light_priestess" then
+        for _,d in ipairs({1,-1}) do shape(snow,d*3,2,d*17,-7,d*13,3,d*4,7) end
+        shape(gold,0,-17,4,-10,2,13,-2,13,-4,-10)
+        stroke(gold,3,-8,7,8,7)
+    elseif kind=="tree" then
+        shape(leaf,-15,10,-13,-3,0,-10,14,-12,8,2,-5,11)
+        stroke(snow,1,-14,10,8,-6)
+        shape(gold,5,-5,13,7,10,14,1,14,-2,7)
+        dot(snow,5,7,2.5)
+    elseif kind=="knights" then
+        shield() stroke(gold,3,-11,12,6,-5)
+        shape(snow,-6,3,9,-13,15,-14,14,-8,0,8)
+        stroke(gold,3,-10,0,2,12)
+    elseif kind=="elven_barrack" then
+        g.scale(.86,.86) arrow(-5) arrow(5)
+    elseif kind=="wildcat" then
+        for _,d in ipairs({-8,0,8}) do shape(snow,d-9,-11,d+1,-6,d+7,12,d+1,7) end
+    elseif kind=="owl" then
+        dot(gold,-2,0,14) dot(tint.owl,4,-5,12)
+        stroke(snow,1.8,8,-9,8,1) stroke(snow,1.8,3,-4,13,-4)
+    elseif kind=="miners" then
+        stroke(gold,4,-11,13,7,-10)
+        shape(ice,-8,-14,4,-12,13,-5,15,4,6,-3,-1,-9)
+        shape(gold,1,8,6,3,14,6,14,12,7,15)
+        dot(snow,8,8,2)
+    end
+end
+return M
+
+end)()
+
+R.pack.wheel=(function()
+-- Use the game's own buy confirmation, rank lights, tooltip, gold and sale ledger.
+local M={}
+local function prices(R)
+    R.shopCheck=0
+    R.pack.discount.tick(R,R.battle)
+end
+function M.attach(R,e)
+    local t=e.tower
+    local spec=t and t.level==4 and R.pack.fourth.spec[t.type]
+    if not spec or not e.powers then return end
+    local p=e.powers.skill_d
+    if not p then
+        p={level=0,max_level=3,price={unpack(spec.cost)},changed=false,_comfort=true}
+        e.powers.skill_d=p
+    end
+    if p._comfort then
+        e._fourth=p.level>0 and p.level or nil
+        p.changed=false
+    end
+end
+local function decorate(R,btn)
+    local item=btn.item
+    if not item or not item._crest then return end
+    local icon=btn.button
+    if not icon or not icon.draw or icon._comfortIcon then return end
+    local draw=icon.draw
+    icon._comfortIcon=true
+    function icon:draw(...)
+        draw(self,...)
+        if self.hidden or not self.size then return end
+        local g=love.graphics
+        g.push("all")
+        g.setShader()
+        local ok,err=pcall(R.pack.crests.draw,g,item._crest,self.size.x*.5,self.size.y*.5,
+            math.min(self.size.x,self.size.y),btn.click_disabled or btn._disabled)
+        g.pop()
+        if not ok and not R.failed.crest then R.failed.crest=tostring(err) R.log(err) end
+    end
+end
+local function labels(R,kind,config)
+    local s=R.pack.fourth.spec[kind]
+    local key="GENESIS_"..kind:upper().."_D_"
+    local loc=package.loaded.i18n
+    local msgs=loc and loc.msgs
+    local tips={}
+    for i=1,3 do
+        local name,desc=key..i.."_NAME",key..i.."_DESCRIPTION"
+        if msgs then
+            for lang,m in pairs(msgs) do
+                if type(m)=="table" then
+                    m[name]=(lang=="ru" and s.ru or s.en).." "..({"I","II","III"})[i]
+                    m[desc]=(lang=="ru" and s.desc or s.english)[i]
+                    m[key.."NOTE"]=""
+                end
+            end
+        end
+        tips[i]={tt_title=name,tt_desc=desc}
+    end
+    config.tt_list=tips
+    config.tt_phrase=key.."NOTE"
+end
+function M.menu(R,menus,layout)
+    if not menus then return end
+    local places=layout and layout.tower_menu_button_places
+    for kind in pairs(R.pack.fourth.spec) do
+        local list=menus[kind] and menus[kind][4]
+        if list and list[1] and list[1].action=="upgrade_power" then
+            local prior,mode,sell
+            for _,item in ipairs(list) do
+                if item.action_arg=="skill_d" then prior=item end
+                if item.action=="tw_change_mode" then mode=item end
+                if item.action=="tw_sell" then sell=item end
+            end
+            if prior then
+                if prior._crest then labels(R,kind,prior) end
+            elseif not mode or places then
+                if mode then
+                    -- Split the bottom pair on wheels that already use the left notch.
+                    local base=places[9]
+                    for i,x in ipairs({-33,33}) do
+                        local id=19+i
+                        if not places[id] then
+                            places[id]=require("klua.vector").v(x,base.y+5)
+                            local hit=layout.tower_menu_buttons_hit_rect_factors
+                            if hit then hit[id]=hit[i==1 and 13 or 9] end
+                        end
+                    end
+                    mode.place=20
+                    if sell then sell.place=21 end
+                end
+                local d={place=13,action="upgrade_power",action_arg="skill_d",_crest=kind,
+                    image=list[1].image,check=list[1].check,halo=list[1].halo,sounds=list[1].sounds}
+                labels(R,kind,d)
+                list[#list+1]=d
+            end
+        end
+    end
+end
+function M.start(R,game)
+    local g=game.game_gui
+    local menus=package.loaded["data.tower_menus_data"] or g.tower_menus
+    local layout=package.loaded["data.game_gui_data"] or g.game_gui_data
+    local btn=rawget(_G,"TowerMenuButton")
+    if not (btn and btn.initialize and menus) then return end
+    local menu=rawget(_G,"TowerMenu")
+    if menu and menu.show and not menu._comfortShow then
+        local native=menu.show
+        menu._comfortShow=true
+        function menu:show(e,...)
+            if type(e)=="table" and e.tower then M.attach(R,e) end
+            if R.battle then prices(R) end
+            return native(self,e,...)
+        end
+    end
+    if not btn._comfortWheel then
+        local init,confirm=btn.initialize,btn.confirm
+        btn._comfortWheel=true
+        function btn:initialize(...)
+            init(self,...)
+            decorate(R,self)
+        end
+        function btn:confirm(...)
+            if not (self.item and self.item._crest) then return confirm(self,...) end
+            local e=self.entity
+            if not e or R.battle.entities[e.id]~=e or e.tower.sell or e.pending_removal then return end
+            prices(R)
+            local p=e.powers.skill_d
+            if not p or not p._comfort or p.level>=3 or R.battle.player_gold<p.price[p.level+1] then return end
+            local old=p.level
+            local result=confirm(self,...)
+            if p.level~=old then
+                M.attach(R,e)
+                prices(R)
+                R.pack.trace.event(R,e,"fourth-upgrade",nil,e.tower.type.." rank="..p.level)
+            end
+            return result
+        end
+    end
+    M.menu(R,menus,layout)
+    if g.tower_menus and g.tower_menus~=menus then M.menu(R,g.tower_menus,layout) end
+    prices(R)
+end
+return M
+
+end)()
+
+R.pack.loadout=(function()
+-- Keep four entries in the native power room. The fourth action uses
+-- the engine's existing point-selection state only while it is armed.
+local M={}
+local function copy(t,seen)
+    if type(t)~="table" then return t end
+    seen=seen or {}
+    if seen[t] then return seen[t] end
+    local out={}
+    seen[t]=out
+    for k,v in pairs(t) do out[k]=copy(v,seen) end
+    return setmetatable(out,getmetatable(t))
+end
+local function normal(st)
+    return st and st.level_mode==(GAME_MODE_CAMPAIGN or 1)
+        and not (st.level and st.level.no_powers)
+end
+local function expand(node,room,st)
+    if not (node and node.children) then return end
+    local list=node.children
+    if room and node.id=="group_power_selected" or not room and node.id=="powers_view" then
+        local prefix=room and "button_selected_power_0" or "power_button_"
+        local a,b,c
+        for _,view in ipairs(list) do
+            if view.id==prefix.."4" then return true end
+            if view.id==prefix.."1" then a=view
+            elseif view.id==prefix.."2" then b=view
+            elseif view.id==prefix.."3" then c=view end
+        end
+        if not (a and b and c and c.pos) then return end
+        local d=copy(c)
+        d.id=prefix.."4"
+        if room then
+            if math.abs(a.pos.y-c.pos.y)>30 then
+                -- Desktop: two aligned rows inside the equipped-spell frame.
+                c.pos.x,d.pos.x=a.pos.x,b.pos.x
+            else
+                local mid=b.pos.x
+                for i,v in ipairs({a,b,c,d}) do
+                    v.pos.x=mid+(i-2.5)*94
+                    v.scale=v.scale or {x=1,y=1}
+                    v.scale.x,v.scale.y=v.scale.x*.86,v.scale.y*.86
+                end
+            end
+        else
+            if not normal(st) or not (st.selected_powers and st.selected_powers[4]) then return end
+            d.power_id=4
+            d.pos.x=c.pos.x+(c.pos.x-b.pos.x)
+        end
+        list[#list+1]=d
+        return true
+    end
+    for _,v in ipairs(list) do if expand(v,room,st) then return true end end
+end
+M.expand=expand
+function M.install(R)
+    local k=package.loaded["klove.kui_db"]
+    local cfg=package.loaded.game_settings
+    if not (k and k.get_table and cfg) or k.get_table==M.read then return end
+    local get=k.get_table
+    M.read=function(self,name,...)
+        local def=get(self,name,...)
+        if type(name)=="string" and type(def)=="table" then
+            if name=="group_selected_towers_desktop" or name=="group_selected_towers" or name=="room_tower" or name=="screen_map" then
+                if expand(def,true) and cfg.number_of_powers==3 then cfg.number_of_powers=4 end
+            elseif name=="game_gui" then
+                expand(def,false,R.game.store)
+            end
+        end
+        return def
+    end
+    k.get_table=M.read
+end
+function M.start(R,game)
+    local st,g=game.store,game.game_gui
+    g._releaseFourth=nil
+    local w=g.window
+    if not (normal(st) and st.selected_powers and st.selected_powers[4] and w and w.ci) then return end
+    local b,c=w:ci("power_button_4"),w:ci("power_button_3")
+    if not b or not c or w._comfortFour then return end
+    w._comfortFour=true
+    local ci=w.ci
+    local choosing,armed=false,false
+    local function active()
+        return armed and (choosing or g.mode==GUI_MODE_POWER_3)
+    end
+    function w:ci(name,...)
+        if name=="power_button_3" and active() then return b end
+        return ci(self,name,...)
+    end
+    if b.set_power and not b.power_name then b:set_power(4) end
+    b.selected_gui_mode=GUI_MODE_POWER_3
+    -- User powers are name-driven. Only three native targeting states
+    -- exist. Keep button 4's own icon, XP, cooldown and selection payload.
+    local previous=c.toggle_selection
+    function c:toggle_selection(...)
+        if active() then g.c_deselect() end
+        armed=false
+        return previous(self,...)
+    end
+    function b:toggle_selection()
+        if self.hidden or self:is_disabled() or self.mode=="cooldown" then return end
+        if active() then
+            g.c_deselect()
+            armed=false
+            return
+        end
+        g.c_deselect()
+        choosing,armed=true,true
+        local ok,err=pcall(g.c_select_power,{power_id=3,from_mouse=true},3)
+        choosing=false
+        if not ok or g.mode~=GUI_MODE_POWER_3 then armed=false end
+        if not ok then R.pack.trace.event(R,nil,"fourth-power-error",nil,tostring(err)) end
+    end
+    local mode=g.set_mode
+    if not g._fourthMode then
+        g._fourthMode=true
+        function g:set_mode(which,...)
+            if self._releaseFourth and which~=GUI_MODE_POWER_3 then self._releaseFourth() end
+            return mode(self,which,...)
+        end
+    end
+    g._releaseFourth=function() if not choosing then armed=false end end
+    local label=b:ci("input_text")
+    if label then label.hidden=true end
+    if b.mode=="locked" and b.can_be_unlocked~=false and not c.hidden
+        and not (st.level and st.level.locked_powers and st.level.locked_powers[4]) then
+        b:set_mode("unlocked")
+    end
+    R.pack.trace.event(R,nil,"fourth-power",nil,tostring(b.power_name))
+end
+return M
+
+end)()
+
 R.pack.meter=(function()
 -- Damage belongs to a deployed tower or hero, never to an individual summon.
 local M={}
@@ -3113,10 +4072,30 @@ local function visible(R,gui)
     local m=R.meter
     local st=R.battle
     local mode=gui.mode
-    return m and not m.hidden and st and not st.paused and st.game_over~=true and not gui.gui_hud_hidden
+    return m and st and not st.paused and st.game_over~=true and not gui.gui_hud_hidden
         and mode and mode~=GUI_MODE_FINISHED and mode~=GUI_MODE_CINEMATIC_LOCK
         and mode~=GUI_MODE_TUTORIAL_LOCK and mode~=GUI_MODE_DISABLED and mode~=GUI_MODE_PAUSE
         and mode~=GUI_MODE_NOTIFICATION and mode~=GUI_MODE_SHOP_INGAME
+end
+-- Advance only the simulation. Keep input, rendering and menu time at 1x.
+function M.clock(R,game)
+    local sim=game.simulation or package.loaded["klove.simulation"]
+    if not (sim and type(sim.update)=="function") or sim.update==R.clockHook then return end
+    local update=sim.update
+    local function step(self,dt,...)
+        local m=R.meter
+        if m and m.fast and self.store==R.battle and R.battle==game.store and dt>0
+            and visible(R,game.game_gui) and not R.battle.game_outcome then
+            update(self,dt,...)
+            if self.store~=R.battle or R.battle~=game.store or not visible(R,game.game_gui)
+                or R.battle.game_outcome then return end
+        end
+        return update(self,dt,...)
+    end
+    R.clockHook,sim.update=step,step
+end
+local function fastBox(x,y,h)
+    return x-2.8*h,y,2.52*h,1.34*h
 end
 local function pick(R,gui,sx,sy)
     if R.failed.board or not visible(R,gui) then return end
@@ -3125,6 +4104,9 @@ local function pick(R,gui,sx,sy)
     local x,y,width,h=layout(m,w)
     local mx,my=sx,sy
     if not w._damagePixels then mx,my=w:screen_to_view(sx-(w.origin and w.origin.x or 0),sy-(w.origin and w.origin.y or 0)) end
+    local bx,by,bw,bh=fastBox(x,y,h)
+    if R.clockHook and mx>=bx and mx<bx+bw and my>=by and my<by+bh then return -1 end
+    if m.hidden then return end
     local i=floor((my-y)/h)
     if mx>=x and mx<=x+width and i>=0 and i<=(m.fold and 0 or #m.top) then return i end
 end
@@ -3133,6 +4115,11 @@ function M.click(R,gui,x,y,button,mouse)
     if not i then return false end
     if button~=1 then return true end
     local m=R.meter
+    if i==-1 then
+        m.fast=not m.fast
+        R.pack.trace.event(R,nil,"battle-speed",nil,m.fast and "2x" or "1x")
+        return true
+    end
     if i==0 then m.fold=not m.fold return true end
     local e=m.top[i].unit
     if not active(e) or R.battle.entities[e.id]~=e or e==gui.selected_entity or
@@ -3152,6 +4139,21 @@ function M.draw(R,gui,g,font,ru)
     local x,y,w,h=layout(m,gui.window)
     local hover=love.mouse and pick(R,gui,love.mouse.getPosition())
     g.setFont(font)
+    if R.clockHook then
+        local bx,by,bw,bh=fastBox(x,y,h)
+        plate(g,bx,by,bw,bh)
+        if m.fast or hover==-1 then
+            g.setColor(m.fast and 149 or 108,m.fast and 79 or 67,29,255)
+            g.rectangle("fill",bx+3,by+3,bw-6,bh-6,4)
+        end
+        text(g,font,m.fast and "x2" or "x1",bx+h*.58,by+h*.14,bw-h*.8,bh-h*.28,.5,255,m.fast and 233 or 218,m.fast and 104 or 158)
+        g.setColor(255,201,87,255)
+        for i=0,(m.fast and 1 or 0) do
+            local l=bx+h*(.29+i*.23)
+            g.polygon("fill",l,by+bh*.30,l+h*.22,by+bh*.5,l,by+bh*.70)
+        end
+    end
+    if not m.hidden then
     plate(g,x,y,w,h*(m.fold and 1 or 1+#m.top))
     g.setColor(92,57,38,245)
     g.rectangle("fill",x+3,y+3,w-6,h-4,4)
@@ -3171,6 +4173,7 @@ function M.draw(R,gui,g,font,ru)
         text(g,font,tostring(i),x+w*.02,top,w*.09,h*.82,.5,255,202,99)
         text(g,font,name(row,ru),x+w*.13,top,w*.53,h*.8,0,255,248,225)
         text(g,font,tostring(floor(row.total)),x+w*.68,top,w*.275,h*.82,1,255,222,146)
+    end
     end
     -- The root HUD paints after the game's contextual world cursor.
     if hover and love.mouse and (not love.mouse.isVisible or not love.mouse.isVisible()) then
@@ -3216,12 +4219,18 @@ function M.bind(R,gui)
         g.origin()
         g.setShader()
         g.setScissor()
+        if R.pack.fourth and not R.failed.effects then
+            g.push("all")
+            local done,why=pcall(R.pack.fourth.draw,R,R.game)
+            g.pop()
+            if not done then R.failed.effects=tostring(why) end
+        end
         local ok,err=pcall(M.draw,R,gui,g,font,gui.locale_at_requirement=="ru")
         g.pop()
         if not ok then
             R.failed.board=tostring(err)
             R.pack.trace.event(R,nil,"meter-error",nil,tostring(err))
-        elseif not R.meter.painted or R.meter.painted==0 and #R.meter.top>0 then
+        elseif not R.meter.hidden and (not R.meter.painted or R.meter.painted==0 and #R.meter.top>0) then
             R.meter.painted=#R.meter.top
             local x,y=layout(R.meter,w)
             R.pack.trace.event(R,nil,"board-draw",nil,string.format("rows=%d at=%d,%d",#R.meter.top,x,y))
@@ -3296,7 +4305,7 @@ local function values(e,v)
     local k=kits[name] or fallback
     local curve=mastery[name] or {.47,.72,.25}
     local rank=min(5,v.rank)
-    v.castCut=curve[3]*v.rank/10
+    v.castCut=(curve[3]+.08)*v.rank/10
     local growth=pace[k[8]][rank] or 0
     local reserve=(k[8]=="guard" and pace.guard or k[8]=="swift" and pace.swift or pace.caster)[rank] or 0
     local speed=(k[8]=="swift" and pace.swift or k[8]=="caster" and pace.caster or pace.late)[rank] or 0
@@ -3630,6 +4639,10 @@ local function resolve(R,st,d)
     if amount<=0 then return end
     if target.enemy and R.meter then
         owner=R.pack.meter.credit(R,st,d,amount) or owner
+    end
+    if R.pack.fourth and not R.failed.fourthHit then
+        local ok,err=pcall(R.pack.fourth.hit,R,st,d,amount,owner)
+        if not ok then R.failed.fourthHit=tostring(err) R.log(err) end
     end
     local now=st.tick_ts
     local trace=R.pack.trace
@@ -4320,6 +5333,8 @@ function M.strings()
     local i18n=package.loaded.i18n
     local msgs=i18n and i18n.msgs
     if not msgs then return end
+    if msgs.ru then msgs.ru.TOWER_KNIGHTS_4_ULT_DESCRIPTION="Каждый рыцарь в ближнем бою может одновременно сдерживать двух врагов. Удары рыцаря по-прежнему направлены в основную цель." end
+    if msgs.en then msgs.en.TOWER_KNIGHTS_4_ULT_DESCRIPTION="Each knight can hold two enemies at once in melee. The knight keeps attacking the primary target." end
     for level=1,3 do
         local key="TOWER_KNIGHTS_4_SKILL_A_"..level.."_DESCRIPTION"
         if msgs.ru then
@@ -4740,24 +5755,49 @@ local M={}
 local V=require("klua.vector")
 local band=require("bit").band
 local floor,sqrt=math.floor,math.sqrt
-local index,source,map
+local index,source,map,interior,stage
 local function flying(e)
     local f=e.vis and e.vis.flags
     return type(f)=="number" and type(F_FLYING)=="number" and band(f,F_FLYING)~=0
 end
-local function cell(x,y) return floor(x/32)+floor(y/32)*8192 end
 local function roads()
     local P=package.loaded.path_db
     if not P or not P.paths or not P.paths[1] or not P.paths[1][1] then return end
-    if source==P.paths and map==P.paths[1][1] then return index end
-    source,map,index=P.paths,P.paths[1][1],{}
+    if source==P.paths and map==P.paths[1][1] and stage==M.stage then return index end
+    source,map,index,interior,stage=P.paths,P.paths[1][1],{},{},M.stage
+    -- Bin ellipses by every 8px tile touched. Fully covered tiles need
+    -- one lookup; the irregular edges retain exact distance checks.
     for pi,line in pairs(source) do
         if type(line)=="table" and type(line[1])=="table" then
+            local inner={}
             for _,p in ipairs(line[1]) do
-                local id=cell(p.x,p.y)
-                local bucket=index[id] or {}
-                index[id]=bucket
-                bucket[#bucket+1]={x=p.x,y=p.y,pi=pi}
+                -- Exclude the central spawn and the non-walkable air routes.
+                if not (stage==8 and pi==6 and p.x<415)
+                    and not (stage==9 and pi>=3 and pi<=8) then
+                    local sample={x=p.x,y=p.y,pi=pi}
+                    for y=floor((p.y-19.6)/8),floor((p.y+19.6)/8) do
+                        local v=math.abs(8*y+4-p.y)
+                        local dy=(v+4)/.70
+                        local by=math.max(v-4,0)/.70
+                        for x=floor((p.x-28)/8),floor((p.x+28)/8) do
+                            local id=x+y*8192
+                            if not inner[id] then
+                                local u=math.abs(8*x+4-p.x)
+                                local near=math.max(u-4,0)
+                                if near*near+by*by<=784 then
+                                    local list=index[id] or {}
+                                    index[id]=list
+                                    if (u+4)^2+dy*dy<=784 then
+                                        inner[id],interior[id]=true,pi
+                                        list[#list+1]={pi=pi,full=true}
+                                    else
+                                        list[#list+1]=sample
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
             end
         end
     end
@@ -4765,22 +5805,16 @@ local function roads()
 end
 local function road(x,y)
     local active=package.loaded.path_db.active_paths
-    local k=cell(x,y)
-    for i=-8192,8192,8192 do
-        for j=k+i-1,k+i+1 do
-            local bucket=index[j]
-            if bucket then
-                for _,p in ipairs(bucket) do
-                    local dx,dy=p.x-x,(p.y-y)/.70
-                    -- A phase can toggle routes in place without replacing P.paths.
-                    -- The stage 8 central spawn line crosses the lawn before
-                    -- it joins the roads. It isn't a rally lane for defenders.
-                    if dx*dx+dy*dy<=28*28 and (not active or active[p.pi]~=false)
-                        and not (M.stage==8 and p.pi==6 and p.x<415)
-                        -- Jump entries and glider routes are not walkable lanes.
-                        and not (M.stage==9 and p.pi>=3 and p.pi<=8) then return true end
-                end
-            end
+    local id=floor(x/8)+floor(y/8)*8192
+    local pi=interior[id]
+    if pi and (not active or active[pi]~=false) then return true end
+    local list=index[id]
+    if not list then return false end
+    for _,p in ipairs(list) do
+        if not active or active[p.pi]~=false then
+            if p.full then return true end
+            local dx,dy=p.x-x,(p.y-y)/.70
+            if dx*dx+dy*dy<=784 then return true end
         end
     end
     return false
@@ -4811,52 +5845,115 @@ end
 function M.clear(e,a,b)
     return not M.active(e) or clear(package.loaded.grid_db,e.nav_grid.valid_terrains or TERRAIN_LAND,a,b)
 end
--- Search the road itself when native A* offers a shortcut through grass.
-local offsets={{8,0},{-8,0},{0,8},{0,-8},{8,8},{8,-8},{-8,8},{-8,-8}}
-local function bend(G,mask,a,b)
-    local queue,first,seen={a},1,{}
-    local function key(p) return p.x+p.y*16384 end
-    seen[key(a)]=true
-    while first<=#queue and first<5200 do
-        local p=queue[first]
-        first=first+1
-        if math.abs(p.x-b.x)<=13 and math.abs(p.y-b.y)<=13 and clear(G,mask,p,b) then
-            local rev={b}
-            while p and p~=a do rev[#rev+1]=p p=seen[key(p)] end
-            local out,last={},a
-            local k=#rev
-            while k>0 do
-                local j=k
-                while j>1 and clear(G,mask,last,rev[j-1]) do j=j-1 end
-                last=rev[j]
-                out[#out+1]=V.v(last.x,last.y)
-                k=j-1
-            end
-            return out
+-- One search tree per origin. Alternatives reuse the frontier. Long searches
+-- resume in slices. Only the current AI decision can issue a movement order.
+local offsets={{8,0,1},{-8,0,-1},{0,8,4096},{0,-8,-4096},
+    {8,8,4097},{8,-8,-4095},{-8,8,4095},{-8,-8,-4097}}
+local function finish(G,mask,a,b,node)
+    local rev={b}
+    while node.parent do rev[#rev+1]=node node=node.parent end
+    local out,last={},a
+    local k=#rev
+    while k>0 do
+        -- Grow and bisect a visible prefix instead of rescanning every
+        -- increasingly long segment along a straight section.
+        local j,stride=k,1
+        while j>1 do
+            local probe=math.max(1,j-stride)
+            if clear(G,mask,last,rev[probe]) then
+                j=probe stride=stride*2
+            elseif stride==1 then break
+            else stride=floor(stride/2) end
         end
+        last=rev[j]
+        out[#out+1]=V.v(last.x,last.y)
+        k=j-1
+    end
+    return out
+end
+local function bend(G,mask,a,b,search)
+    local queue,seen=search.queue,search.visited
+    if not queue then
+        local first={x=a.x,y=a.y,id=0}
+        queue,seen={first},{[0]=first}
+        search.queue,search.visited,search.first=queue,seen,1
+    else
+        local best
+        local dx,dy=b.x-a.x,b.y-a.y
+        for y=math.ceil((dy-13)/8),floor((dy+13)/8) do
+            for key=4096*y+math.ceil((dx-13)/8),4096*y+floor((dx+13)/8) do
+                local q=seen[key]
+                if q and q.order and q.order<search.first and (not best or q.order<best.order)
+                    and clear(G,mask,q,b) then best=q end
+            end
+        end
+        if best then return finish(G,mask,a,b,best) end
+    end
+    local first=search.first
+    while first<=#queue and first<5200 do
+        if search.clock and first%32==1 and search.clock()>=search.deadline then
+            search.first,search.pending=first,true
+            return
+        end
+        local p=queue[first]
+        if math.abs(p.x-b.x)<=13 and math.abs(p.y-b.y)<=13 and clear(G,mask,p,b) then
+            search.first=first
+            return finish(G,mask,a,b,p)
+        end
+        first=first+1
         for _,d in ipairs(offsets) do
-            local q={x=p.x+d[1],y=p.y+d[2]}
-            local id=key(q)
-            if not seen[id] and legal(G,mask,q.x,q.y) and clear(G,mask,p,q) then
-                seen[id]=p queue[#queue+1]=q
+            local id=p.id+d[3]
+            if seen[id]==nil then
+                local x,y=p.x+d[1],p.y+d[2]
+                if not legal(G,mask,x,y) then
+                    seen[id]=false
+                else
+                    local q={x=x,y=y,id=id,parent=p,order=#queue+1}
+                    if clear(G,mask,p,q) then
+                        seen[id]=q queue[q.order]=q
+                    end
+                end
             end
         end
     end
+    search.first=first
 end
-function M.route(e,a,b,allowBend)
+-- No movement here. Advance the frontier between tactical evaluations,
+-- even when the original enemy has already gone. Never retain a target.
+function M.grow(e,s,clock,deadline)
+    if not s.pending or not s.queue or not M.active(e) then return end
+    s.clock,s.deadline,s.pending=clock,deadline,false
+    bend(package.loaded.grid_db,s.mask,s.origin,{x=1e7,y=1e7},s)
+    s.resumed=true
+end
+function M.route(e,a,b,allowBend,search)
     local G=require("grid_db")
     local mask=e.nav_grid.valid_terrains or TERRAIN_LAND
+    -- Airborne units with a native direct-flight flag only need a legal
+    -- destination. Their AI has already filtered terrain in path().
+    if search and e.nav_grid.ignore_waypoints and flying(e) then return {V.v(b.x,b.y)} end
     if not M.active(e) then return G:find_waypoints(a,e.nav_rally.center,b,mask) end
     if not legal(G,mask,b.x,b.y) or not legal(G,mask,a.x,a.y) then return end
     if clear(G,mask,a,b) then return {V.v(b.x,b.y)} end
     if not allowBend or e.nav_grid.ignore_waypoints then return end
+    if search then
+        local way=bend(G,mask,a,b,search)
+        if way and search.resumed then
+            local prev=a
+            for _,p in ipairs(way) do
+                if not clear(G,mask,prev,p) then search.invalid=true return end
+                prev=p
+            end
+        end
+        return way
+    end
     local path=G:find_waypoints(a,e.nav_rally.center,b,mask)
     local last=a
     for _,q in ipairs(path or {}) do
-        if not clear(G,mask,last,q) then return bend(G,mask,a,b) end
+        if not clear(G,mask,last,q) then return bend(G,mask,a,b,{}) end
         last=q
     end
-    if last==a or not clear(G,mask,last,b) then return bend(G,mask,a,b) end
+    if last==a or not clear(G,mask,last,b) then return bend(G,mask,a,b,{}) end
     return path
 end
 -- A melee slot or a knockback can deposit a soldier inside NOWALK. Walk the
@@ -4967,6 +6064,7 @@ local function slot(e,f,p,...)
 end
 function M.bind(gui,st)
     M.stage=st and st.level_idx
+    roads()
     local U=package.loaded.utils
     if U and U.melee_slot_position and U.melee_slot_position~=M.slotHook then
         local original=U.melee_slot_position
@@ -5428,6 +6526,7 @@ function M.tick(R,st)
             and (tonumber(t.level) or 0)>=4 then
             local kind=t.type or e.template_name
             if kind then
+                if R.pack and R.pack.wheel then R.pack.wheel.attach(R,e) end
                 local group=owned[kind] or {}
                 owned[kind]=group
                 for name,p in pairs(e.powers) do
@@ -5685,12 +6784,12 @@ local function traversable(grid,mask,p)
     local cell=grid:cell_type(p.x,p.y)
     return cell and bit.band(cell,mask)~=0 and (not TERRAIN_NOWALK or bit.band(cell,TERRAIN_NOWALK)==0)
 end
-local function path(e,from,p,transfer)
+local function path(e,from,p,transfer,search)
     local grid=require("grid_db")
     local mask=e.nav_grid.valid_terrains or TERRAIN_LAND
     if not traversable(grid,mask,p) then return end
     local route
-    if M.lane then route=M.lane.route(e,from,p,transfer)
+    if M.lane then route=M.lane.route(e,from,p,transfer,search)
     else route=grid:find_waypoints(from,e.nav_rally.center,p,mask) end
     if not route or #route==0 then return end
     local len,prev=0,from
@@ -6027,14 +7126,35 @@ local function redeploy(e,s,p,j,enemies,now)
             if j.guard or s.fearless or not lethal_at(e,pos,enemies) then candidates[#candidates+1]={pos=pos} end
         end
     end
+    local R=s.R
+    local search=s.tree
+    local mask=e.nav_grid.valid_terrains or TERRAIN_LAND
+    if not search or search.invalid or search.origin.x~=e.pos.x or search.origin.y~=e.pos.y
+        or mask~=search.mask or now>search.expires then
+        search={origin=point(e.pos),mask=mask,expires=now+.65}
+    else search.resumed=true end
+    search.pending=false
+    if R.routeClock and M.lane and M.lane.grow then
+        search.clock=R.routeClock
+        local start=search.clock()
+        search.deadline=start+math.min(.0016,math.max(0,R.routeBudget))
+        search.started=start
+    end
+    s.tree=nil
+    local function done()
+        if search.clock then
+            R.routeBudget=R.routeBudget-(search.clock()-search.started)
+        end
+        return true
+    end
     for _,q in ipairs(candidates) do
-        if gap(e.pos,q.pos)<8 then return true end
-        local route=path(e,e.pos,q.pos,true)
+        if gap(e.pos,q.pos)<8 then return done() end
+        local route=path(e,e.pos,q.pos,true,search)
         if route and move(e,s,q.pos,now,route) then
             s.home,s.transfer,s.failed=point(q.pos),f,nil
             s.trackAt=now+.65
             s.return_at,s.regroup,s.dive=nil,nil,nil
-            return true
+            return done()
         end
     end
     -- Approach the last bend from the road side when the final node is off-screen.
@@ -6044,14 +7164,20 @@ local function redeploy(e,s,p,j,enemies,now)
                 local c,b=math.cos(theta),math.sin(theta)
                 local q=V.v(f.pos.x+len*(dx*c-dy*b),f.pos.y+.7*len*(dy*c+dx*b))
                 if gap(q,f.pos)<gap(e.pos,f.pos)-7 then
-                    local route=path(e,e.pos,q,true)
+                    local route=path(e,e.pos,q,true,search)
                     if route and move(e,s,q,now,route) then
                         s.home,s.transfer,s.failed=point(q),f,nil
-                        return true
+                        return done()
                     end
                 end
             end
         end
+    end
+    done()
+    if search.pending or search.invalid then
+        if not search.invalid then s.tree=search end
+        s.guardAt,s.reason=now+.08,"route-pending"
+        return false
     end
     s.failed,s.retry,s.reason=f,now+.65,"no-route"
     return false
@@ -6345,9 +7471,26 @@ function M.tick(R,game)
     M.expire(R,store)
     local now=store.tick_ts
     local gui=game.game_gui
-    if store.paused or now<R.next_plan or gui.gui_hud_hidden or not store.entities then return end
+    if store.paused or gui.gui_hud_hidden or not store.entities then return end
     if gui.mode and (gui.mode==GUI_MODE_FINISHED or gui.mode==GUI_MODE_CINEMATIC_LOCK
         or gui.mode==GUI_MODE_TUTORIAL_LOCK or gui.mode==GUI_MODE_DISABLED) then return end
+    local clock=love and love.timer and love.timer.getTime
+    R.routeBudget,R.routeClock=.002,clock
+    if now<R.next_plan then
+        if clock and M.lane and M.lane.grow then
+            local deadline=clock()+R.routeBudget
+            for e,s in pairs(states) do
+                local tree=s.tree
+                if tree and (now>tree.expires or store.entities[e.id]~=e or not alive(e)
+                    or tree.origin.x~=e.pos.x or tree.origin.y~=e.pos.y) then s.tree=nil
+                elseif tree and tree.pending then
+                    M.lane.grow(e,tree,clock,math.min(deadline,clock()+.001))
+                    if clock()>=deadline then break end
+                end
+            end
+        end
+        return
+    end
     R.next_plan=now+.085
     local enemies,heroes={},{}
     for _,e in pairs(store.entities) do
@@ -6400,6 +7543,7 @@ local function setup(game)
     R.game=game
     call("recovery.strings",R.pack.recovery.strings)
     call("cadence.install",R.pack.cadence.install)
+    call("loadout.install",R.pack.loadout.install,R)
     call("levels.install",R.pack.levels.install,R)
     if R.frontier then call("roads.install",R.pack.roads.install,R) end
 end
@@ -6416,8 +7560,13 @@ local function start(game)
     R.pack.recovery.start(R)
     call("cadence.start",R.pack.cadence.install)
     R.pack.tactics.start(R)
+    call("loadout.start",R.pack.loadout.start,R,game)
+    call("wheel.start",R.pack.wheel.start,R,game)
+    call("fourth.start",R.pack.fourth.start,R,st)
+    call("line.start",R.pack.line.start,R)
     R.shopCheck,R.nextSquad=0,0
     call("lane.bind",R.pack.lane.bind,gui,st)
+    call("meter.clock",R.pack.meter.clock,R,game)
     call("meter.bind",R.pack.meter.bind,R,gui)
     if gui._expedition then return end
     gui._expedition=true
@@ -6434,6 +7583,8 @@ local function start(game)
         end
         call("discount.tick",R.pack.discount.tick,R,s)
         if s.paused or dt<=0 then return end
+        call("line.tick",R.pack.line.tick,R,s)
+        call("fourth.tick",R.pack.fourth.tick,R,s,dt)
         call("service.tick",R.pack.service.tick,R,s)
         call("lane.squads",R.pack.lane.squads,R,s)
         if R.frontier then call("land.tick",R.pack.land.tick,R,game,dt) end

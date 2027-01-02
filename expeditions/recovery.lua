@@ -132,6 +132,8 @@ function M.strings()
     local i18n=package.loaded.i18n
     local msgs=i18n and i18n.msgs
     if not msgs then return end
+    if msgs.ru then msgs.ru.TOWER_KNIGHTS_4_ULT_DESCRIPTION="Каждый рыцарь в ближнем бою может одновременно сдерживать двух врагов. Удары рыцаря по-прежнему направлены в основную цель." end
+    if msgs.en then msgs.en.TOWER_KNIGHTS_4_ULT_DESCRIPTION="Each knight can hold two enemies at once in melee. The knight keeps attacking the primary target." end
     for level=1,3 do
         local key="TOWER_KNIGHTS_4_SKILL_A_"..level.."_DESCRIPTION"
         if msgs.ru then

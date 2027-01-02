@@ -46,7 +46,7 @@ local function values(e,v)
     local k=kits[name] or fallback
     local curve=mastery[name] or {.47,.72,.25}
     local rank=min(5,v.rank)
-    v.castCut=curve[3]*v.rank/10
+    v.castCut=(curve[3]+.08)*v.rank/10
     local growth=pace[k[8]][rank] or 0
     local reserve=(k[8]=="guard" and pace.guard or k[8]=="swift" and pace.swift or pace.caster)[rank] or 0
     local speed=(k[8]=="swift" and pace.swift or k[8]=="caster" and pace.caster or pace.late)[rank] or 0
@@ -380,6 +380,10 @@ local function resolve(R,st,d)
     if amount<=0 then return end
     if target.enemy and R.meter then
         owner=R.pack.meter.credit(R,st,d,amount) or owner
+    end
+    if R.pack.fourth and not R.failed.fourthHit then
+        local ok,err=pcall(R.pack.fourth.hit,R,st,d,amount,owner)
+        if not ok then R.failed.fourthHit=tostring(err) R.log(err) end
     end
     local now=st.tick_ts
     local trace=R.pack.trace

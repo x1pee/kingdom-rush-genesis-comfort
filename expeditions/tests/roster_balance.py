@@ -117,7 +117,7 @@ local function friendly(path,name,level,hp,role,spec)
             advance(st,5)
             local rested=M.rate(e)
             assert(normal>=r and rested>=normal and e.health.hp<=actual,path)
-            assert(normal>=prevHeal and v.castCut>prevCut and v.castCut<=.36,path.." healing or cast regression")
+            assert(normal>=prevHeal and v.castCut>prevCut and v.castCut<=.440001,path.." healing or cast regression")
             if rank==5 then fifth,cure5=actual,normal end
             if rank==10 then
                 assert(actual>=fifth*1.44 and normal>cure5,path.." final reserve")

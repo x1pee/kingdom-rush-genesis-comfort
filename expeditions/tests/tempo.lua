@@ -57,7 +57,7 @@ do
     for rank=1,10 do
         v.rank=rank
         step(.15)
-        assert(skill.cast_time<prev and skill.cast_time>=.7*.63 and skill.ts==-30,name.." cast rank "..rank)
+        assert(skill.cast_time<prev and skill.cast_time>=.7*.55 and skill.ts==-30,name.." cast rank "..rank)
         assert(near(skill.throw_time/.75,skill.cast_time/.7) and near(skill.shoot_time/.6,skill.cast_time/.7))
         assert(basic.hit_time==.25 and h.render.sprites[1].ts==0,"basic or idle changed")
         prev=skill.cast_time

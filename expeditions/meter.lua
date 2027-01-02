@@ -194,10 +194,30 @@ local function visible(R,gui)
     local m=R.meter
     local st=R.battle
     local mode=gui.mode
-    return m and not m.hidden and st and not st.paused and st.game_over~=true and not gui.gui_hud_hidden
+    return m and st and not st.paused and st.game_over~=true and not gui.gui_hud_hidden
         and mode and mode~=GUI_MODE_FINISHED and mode~=GUI_MODE_CINEMATIC_LOCK
         and mode~=GUI_MODE_TUTORIAL_LOCK and mode~=GUI_MODE_DISABLED and mode~=GUI_MODE_PAUSE
         and mode~=GUI_MODE_NOTIFICATION and mode~=GUI_MODE_SHOP_INGAME
+end
+-- Advance only the simulation. Keep input, rendering and menu time at 1x.
+function M.clock(R,game)
+    local sim=game.simulation or package.loaded["klove.simulation"]
+    if not (sim and type(sim.update)=="function") or sim.update==R.clockHook then return end
+    local update=sim.update
+    local function step(self,dt,...)
+        local m=R.meter
+        if m and m.fast and self.store==R.battle and R.battle==game.store and dt>0
+            and visible(R,game.game_gui) and not R.battle.game_outcome then
+            update(self,dt,...)
+            if self.store~=R.battle or R.battle~=game.store or not visible(R,game.game_gui)
+                or R.battle.game_outcome then return end
+        end
+        return update(self,dt,...)
+    end
+    R.clockHook,sim.update=step,step
+end
+local function fastBox(x,y,h)
+    return x-2.8*h,y,2.52*h,1.34*h
 end
 local function pick(R,gui,sx,sy)
     if R.failed.board or not visible(R,gui) then return end
@@ -206,6 +226,9 @@ local function pick(R,gui,sx,sy)
     local x,y,width,h=layout(m,w)
     local mx,my=sx,sy
     if not w._damagePixels then mx,my=w:screen_to_view(sx-(w.origin and w.origin.x or 0),sy-(w.origin and w.origin.y or 0)) end
+    local bx,by,bw,bh=fastBox(x,y,h)
+    if R.clockHook and mx>=bx and mx<bx+bw and my>=by and my<by+bh then return -1 end
+    if m.hidden then return end
     local i=floor((my-y)/h)
     if mx>=x and mx<=x+width and i>=0 and i<=(m.fold and 0 or #m.top) then return i end
 end
@@ -214,6 +237,11 @@ function M.click(R,gui,x,y,button,mouse)
     if not i then return false end
     if button~=1 then return true end
     local m=R.meter
+    if i==-1 then
+        m.fast=not m.fast
+        R.pack.trace.event(R,nil,"battle-speed",nil,m.fast and "2x" or "1x")
+        return true
+    end
     if i==0 then m.fold=not m.fold return true end
     local e=m.top[i].unit
     if not active(e) or R.battle.entities[e.id]~=e or e==gui.selected_entity or
@@ -233,6 +261,21 @@ function M.draw(R,gui,g,font,ru)
     local x,y,w,h=layout(m,gui.window)
     local hover=love.mouse and pick(R,gui,love.mouse.getPosition())
     g.setFont(font)
+    if R.clockHook then
+        local bx,by,bw,bh=fastBox(x,y,h)
+        plate(g,bx,by,bw,bh)
+        if m.fast or hover==-1 then
+            g.setColor(m.fast and 149 or 108,m.fast and 79 or 67,29,255)
+            g.rectangle("fill",bx+3,by+3,bw-6,bh-6,4)
+        end
+        text(g,font,m.fast and "x2" or "x1",bx+h*.58,by+h*.14,bw-h*.8,bh-h*.28,.5,255,m.fast and 233 or 218,m.fast and 104 or 158)
+        g.setColor(255,201,87,255)
+        for i=0,(m.fast and 1 or 0) do
+            local l=bx+h*(.29+i*.23)
+            g.polygon("fill",l,by+bh*.30,l+h*.22,by+bh*.5,l,by+bh*.70)
+        end
+    end
+    if not m.hidden then
     plate(g,x,y,w,h*(m.fold and 1 or 1+#m.top))
     g.setColor(92,57,38,245)
     g.rectangle("fill",x+3,y+3,w-6,h-4,4)
@@ -252,6 +295,7 @@ function M.draw(R,gui,g,font,ru)
         text(g,font,tostring(i),x+w*.02,top,w*.09,h*.82,.5,255,202,99)
         text(g,font,name(row,ru),x+w*.13,top,w*.53,h*.8,0,255,248,225)
         text(g,font,tostring(floor(row.total)),x+w*.68,top,w*.275,h*.82,1,255,222,146)
+    end
     end
     -- The root HUD paints after the game's contextual world cursor.
     if hover and love.mouse and (not love.mouse.isVisible or not love.mouse.isVisible()) then
@@ -297,12 +341,18 @@ function M.bind(R,gui)
         g.origin()
         g.setShader()
         g.setScissor()
+        if R.pack.fourth and not R.failed.effects then
+            g.push("all")
+            local done,why=pcall(R.pack.fourth.draw,R,R.game)
+            g.pop()
+            if not done then R.failed.effects=tostring(why) end
+        end
         local ok,err=pcall(M.draw,R,gui,g,font,gui.locale_at_requirement=="ru")
         g.pop()
         if not ok then
             R.failed.board=tostring(err)
             R.pack.trace.event(R,nil,"meter-error",nil,tostring(err))
-        elseif not R.meter.painted or R.meter.painted==0 and #R.meter.top>0 then
+        elseif not R.meter.hidden and (not R.meter.painted or R.meter.painted==0 and #R.meter.top>0) then
             R.meter.painted=#R.meter.top
             local x,y=layout(R.meter,w)
             R.pack.trace.event(R,nil,"board-draw",nil,string.format("rows=%d at=%d,%d",#R.meter.top,x,y))

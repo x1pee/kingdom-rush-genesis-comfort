@@ -1,4 +1,4 @@
-local R={pack={},failed={},version="0.9.7"}
+local R={pack={},failed={},version="0.9.8"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -18,6 +18,7 @@ local function setup(game)
     R.game=game
     call("recovery.strings",R.pack.recovery.strings)
     call("cadence.install",R.pack.cadence.install)
+    call("loadout.install",R.pack.loadout.install,R)
     call("levels.install",R.pack.levels.install,R)
     if R.frontier then call("roads.install",R.pack.roads.install,R) end
 end
@@ -34,8 +35,13 @@ local function start(game)
     R.pack.recovery.start(R)
     call("cadence.start",R.pack.cadence.install)
     R.pack.tactics.start(R)
+    call("loadout.start",R.pack.loadout.start,R,game)
+    call("wheel.start",R.pack.wheel.start,R,game)
+    call("fourth.start",R.pack.fourth.start,R,st)
+    call("line.start",R.pack.line.start,R)
     R.shopCheck,R.nextSquad=0,0
     call("lane.bind",R.pack.lane.bind,gui,st)
+    call("meter.clock",R.pack.meter.clock,R,game)
     call("meter.bind",R.pack.meter.bind,R,gui)
     if gui._expedition then return end
     gui._expedition=true
@@ -52,6 +58,8 @@ local function start(game)
         end
         call("discount.tick",R.pack.discount.tick,R,s)
         if s.paused or dt<=0 then return end
+        call("line.tick",R.pack.line.tick,R,s)
+        call("fourth.tick",R.pack.fourth.tick,R,s,dt)
         call("service.tick",R.pack.service.tick,R,s)
         call("lane.squads",R.pack.lane.squads,R,s)
         if R.frontier then call("land.tick",R.pack.land.tick,R,game,dt) end

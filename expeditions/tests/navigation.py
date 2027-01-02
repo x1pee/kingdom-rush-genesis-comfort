@@ -48,7 +48,51 @@ setup += "local AI=(function()\n"+(root/"tactics.lua").read_text("utf8")+"\nend)
 setup += "local heal=(function()\n"+(root/"recovery.lua").read_text("utf8")+"\nend)()\n"
 setup += "local director=(function()\n"+(root/"director.lua").read_text("utf8")+"\nend)()\n"
 setup += "local lane=(function()\n"+(root/"lane.lua").read_text("utf8")+"\nend)()\n"
+setup = setup.replace("local function relic_ready(", "M.test_redeploy=redeploy\nlocal function relic_ready(", 1)
 checks=r"""
+local function guardBench()
+    G:load("level12")
+    P:load("level12",{left=-170,right=1194,bottom=0,top=768})
+    lane.bind({},{level_idx=12})
+    local oldLane=AI.lane
+    AI.lane=lane
+    local oldRoute,oldFind=lane.route,G.find_waypoints
+    local calls,scans,native,batch=0,0,0,nil
+    G.find_waypoints=function(...) native=native+1 return oldFind(...) end
+    lane.route=function(e,a,b,allow,search)
+        calls=calls+1
+        if search and not batch then batch=search end
+        assert(search==batch,"one decision must reuse the search")
+        return oldRoute(e,a,b,allow,search)
+    end
+    local function guard(x,y,bx,by,ax,ay,reachable)
+        local pos=v(x,y)
+        local h={id=1,hero={},template_name="hero_bolin",pos=pos,nav_grid={valid_terrains=1},
+            nav_rally={center=pos,pos=pos},health={hp=285,hp_max=285},motion={arrived=true,max_speed=52}}
+        local f={id=2,pos=v(bx,by),enemy={},health={hp=50,hp_max=50}}
+        local j={f=f,point=v(ax,ay),guard=true}
+        local s={R={pack={director=director},shooters={},steps={}},home=pos}
+        calls,batch=0,nil
+        local ok=AI.test_redeploy(h,s,AI.profiles.hero_bolin,j,{f},197.66)
+        if reachable then
+            assert(ok and h.nav_rally.new and calls==1,"reachable guard")
+        else
+            assert(not ok and s.reason=="no-route" and calls==22,"guard alternatives changed")
+            if batch and batch.visited then scans=scans+1 end
+        end
+    end
+    local start=os.clock()
+    for i=1,3 do
+        guard(506,72,690,4,691,4,false)
+        guard(502,29,704,46,668,27,false)
+        guard(474,176,668,27,684,12,false)
+        guard(506,72,508,4,508,4,true)
+    end
+    G.find_waypoints,lane.route,AI.lane=oldFind,oldRoute,oldLane
+    print("Blocked guards avg ms, native calls, shared searches", (os.clock()-start)*1000/9,native,scans)
+    assert(native==0 and scans==9,"repeated searches for one guard decision")
+end
+guardBench()
 local count,levels,valid=0,0,0
 local data=balance()
 local roster={}
@@ -57,6 +101,58 @@ for name in pairs(data.heroes) do
 end
 table.sort(roster)
 assert(#roster==15)
+-- Match the reachable set of the earlier release on 2,160 campaign pairs.
+-- Each origin compares a complete search and a progressively resumed one.
+do
+    local hits,moves,slices=0,0,0
+    local probe={nav_grid={valid_terrains=1},nav_rally={}}
+    for i=1,24 do
+        local map=string.format("level%02d",i)
+        G:load(map)
+        P:load(map,{left=-170,right=1194,bottom=0,top=768})
+        lane.bind({},{level_idx=i})
+        local pts={}
+        for _,sp in ipairs(P.paths) do
+            for _,p in ipairs(sp[1]) do
+                if p.x>0 and p.x<1024 and p.y>=0 and p.y<768 and lane.valid(probe,p) then pts[#pts+1]=p end
+            end
+        end
+        for j=1,15 do
+            local a=pts[1+math.floor((j-.5)*#pts/15)]
+            probe.nav_rally.center=a
+            probe.template_name=roster[j]
+            local batch={}
+            local n=0
+            local function clock() n=n+1 return n end
+            local sliced={origin=a,mask=1,clock=clock,deadline=2}
+            for k=1,6 do
+                local b=pts[1+math.floor((k-.47)*#pts/6)]
+                local reference=lane.route(probe,a,b,true,batch)
+                local route=lane.route(probe,a,b,true,sliced)
+                local passes=0
+                while not route and sliced.pending do
+                    local first=sliced.first
+                    lane.grow(probe,sliced,clock,n+17)
+                    assert(sliced.first>first and sliced.first-first<=512)
+                    passes=passes+1
+                    assert(passes<18)
+                    slices=slices+1
+                    route=lane.route(probe,a,b,true,sliced)
+                end
+                assert((route~=nil)==(reference~=nil),"lost route on "..map)
+                if route then
+                    local prev=a
+                    for _,p in ipairs(route) do assert(lane.clear(probe,prev,p)) prev=p end
+                    assert(prev.x==b.x and prev.y==b.y)
+                    hits=hits+1
+                end
+                moves=moves+1
+            end
+        end
+    end
+    print("Sliced search pairs, reachable, resumes",moves,hits,slices)
+    assert(moves==2160 and hits>=1861 and slices>0)
+end
 local groups,missing=0,0
 local gates,steps=0,0
 for i=1,24 do

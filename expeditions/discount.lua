@@ -15,6 +15,7 @@ function M.tick(R,st)
             and (tonumber(t.level) or 0)>=4 then
             local kind=t.type or e.template_name
             if kind then
+                if R.pack and R.pack.wheel then R.pack.wheel.attach(R,e) end
                 local group=owned[kind] or {}
                 owned[kind]=group
                 for name,p in pairs(e.powers) do

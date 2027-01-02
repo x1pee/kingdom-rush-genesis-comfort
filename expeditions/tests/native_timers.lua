@@ -98,12 +98,12 @@ do
         coroutine.yield(duration)
     end
     local co=coroutine.create(scripts.hero_malik.update)
-    tempo.hero(h,{castCut=.32},1)
+    tempo.hero(h,{castCut=.40},1)
     debug.sethook(co,function() error("shield cast did not yield") end,"",100000)
     local ok,delay=coroutine.resume(co,h,st)
     debug.sethook(co)
     assert(ok,tostring(delay))
-    assert(type(delay)=="number" and math.abs(delay-.544)<.00001,"shield delay "..tostring(delay))
+    assert(type(delay)=="number" and math.abs(delay-.48)<.00001,"shield delay "..tostring(delay))
     fake.hero_level_up=nil fake.y_hero_wait=nil
     print("Malik native shield wait",delay)
 end

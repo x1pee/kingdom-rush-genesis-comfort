@@ -220,12 +220,12 @@ local function traversable(grid,mask,p)
     local cell=grid:cell_type(p.x,p.y)
     return cell and bit.band(cell,mask)~=0 and (not TERRAIN_NOWALK or bit.band(cell,TERRAIN_NOWALK)==0)
 end
-local function path(e,from,p,transfer)
+local function path(e,from,p,transfer,search)
     local grid=require("grid_db")
     local mask=e.nav_grid.valid_terrains or TERRAIN_LAND
     if not traversable(grid,mask,p) then return end
     local route
-    if M.lane then route=M.lane.route(e,from,p,transfer)
+    if M.lane then route=M.lane.route(e,from,p,transfer,search)
     else route=grid:find_waypoints(from,e.nav_rally.center,p,mask) end
     if not route or #route==0 then return end
     local len,prev=0,from
@@ -562,14 +562,35 @@ local function redeploy(e,s,p,j,enemies,now)
             if j.guard or s.fearless or not lethal_at(e,pos,enemies) then candidates[#candidates+1]={pos=pos} end
         end
     end
+    local R=s.R
+    local search=s.tree
+    local mask=e.nav_grid.valid_terrains or TERRAIN_LAND
+    if not search or search.invalid or search.origin.x~=e.pos.x or search.origin.y~=e.pos.y
+        or mask~=search.mask or now>search.expires then
+        search={origin=point(e.pos),mask=mask,expires=now+.65}
+    else search.resumed=true end
+    search.pending=false
+    if R.routeClock and M.lane and M.lane.grow then
+        search.clock=R.routeClock
+        local start=search.clock()
+        search.deadline=start+math.min(.0016,math.max(0,R.routeBudget))
+        search.started=start
+    end
+    s.tree=nil
+    local function done()
+        if search.clock then
+            R.routeBudget=R.routeBudget-(search.clock()-search.started)
+        end
+        return true
+    end
     for _,q in ipairs(candidates) do
-        if gap(e.pos,q.pos)<8 then return true end
-        local route=path(e,e.pos,q.pos,true)
+        if gap(e.pos,q.pos)<8 then return done() end
+        local route=path(e,e.pos,q.pos,true,search)
         if route and move(e,s,q.pos,now,route) then
             s.home,s.transfer,s.failed=point(q.pos),f,nil
             s.trackAt=now+.65
             s.return_at,s.regroup,s.dive=nil,nil,nil
-            return true
+            return done()
         end
     end
     -- Approach the last bend from the road side when the final node is off-screen.
@@ -579,14 +600,20 @@ local function redeploy(e,s,p,j,enemies,now)
                 local c,b=math.cos(theta),math.sin(theta)
                 local q=V.v(f.pos.x+len*(dx*c-dy*b),f.pos.y+.7*len*(dy*c+dx*b))
                 if gap(q,f.pos)<gap(e.pos,f.pos)-7 then
-                    local route=path(e,e.pos,q,true)
+                    local route=path(e,e.pos,q,true,search)
                     if route and move(e,s,q,now,route) then
                         s.home,s.transfer,s.failed=point(q),f,nil
-                        return true
+                        return done()
                     end
                 end
             end
         end
+    end
+    done()
+    if search.pending or search.invalid then
+        if not search.invalid then s.tree=search end
+        s.guardAt,s.reason=now+.08,"route-pending"
+        return false
     end
     s.failed,s.retry,s.reason=f,now+.65,"no-route"
     return false
@@ -880,9 +907,26 @@ function M.tick(R,game)
     M.expire(R,store)
     local now=store.tick_ts
     local gui=game.game_gui
-    if store.paused or now<R.next_plan or gui.gui_hud_hidden or not store.entities then return end
+    if store.paused or gui.gui_hud_hidden or not store.entities then return end
     if gui.mode and (gui.mode==GUI_MODE_FINISHED or gui.mode==GUI_MODE_CINEMATIC_LOCK
         or gui.mode==GUI_MODE_TUTORIAL_LOCK or gui.mode==GUI_MODE_DISABLED) then return end
+    local clock=love and love.timer and love.timer.getTime
+    R.routeBudget,R.routeClock=.002,clock
+    if now<R.next_plan then
+        if clock and M.lane and M.lane.grow then
+            local deadline=clock()+R.routeBudget
+            for e,s in pairs(states) do
+                local tree=s.tree
+                if tree and (now>tree.expires or store.entities[e.id]~=e or not alive(e)
+                    or tree.origin.x~=e.pos.x or tree.origin.y~=e.pos.y) then s.tree=nil
+                elseif tree and tree.pending then
+                    M.lane.grow(e,tree,clock,math.min(deadline,clock()+.001))
+                    if clock()>=deadline then break end
+                end
+            end
+        end
+        return
+    end
     R.next_plan=now+.085
     local enemies,heroes={},{}
     for _,e in pairs(store.entities) do

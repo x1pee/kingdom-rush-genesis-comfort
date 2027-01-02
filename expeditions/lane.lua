@@ -4,24 +4,49 @@ local M={}
 local V=require("klua.vector")
 local band=require("bit").band
 local floor,sqrt=math.floor,math.sqrt
-local index,source,map
+local index,source,map,interior,stage
 local function flying(e)
     local f=e.vis and e.vis.flags
     return type(f)=="number" and type(F_FLYING)=="number" and band(f,F_FLYING)~=0
 end
-local function cell(x,y) return floor(x/32)+floor(y/32)*8192 end
 local function roads()
     local P=package.loaded.path_db
     if not P or not P.paths or not P.paths[1] or not P.paths[1][1] then return end
-    if source==P.paths and map==P.paths[1][1] then return index end
-    source,map,index=P.paths,P.paths[1][1],{}
+    if source==P.paths and map==P.paths[1][1] and stage==M.stage then return index end
+    source,map,index,interior,stage=P.paths,P.paths[1][1],{},{},M.stage
+    -- Bin ellipses by every 8px tile touched. Fully covered tiles need
+    -- one lookup; the irregular edges retain exact distance checks.
     for pi,line in pairs(source) do
         if type(line)=="table" and type(line[1])=="table" then
+            local inner={}
             for _,p in ipairs(line[1]) do
-                local id=cell(p.x,p.y)
-                local bucket=index[id] or {}
-                index[id]=bucket
-                bucket[#bucket+1]={x=p.x,y=p.y,pi=pi}
+                -- Exclude the central spawn and the non-walkable air routes.
+                if not (stage==8 and pi==6 and p.x<415)
+                    and not (stage==9 and pi>=3 and pi<=8) then
+                    local sample={x=p.x,y=p.y,pi=pi}
+                    for y=floor((p.y-19.6)/8),floor((p.y+19.6)/8) do
+                        local v=math.abs(8*y+4-p.y)
+                        local dy=(v+4)/.70
+                        local by=math.max(v-4,0)/.70
+                        for x=floor((p.x-28)/8),floor((p.x+28)/8) do
+                            local id=x+y*8192
+                            if not inner[id] then
+                                local u=math.abs(8*x+4-p.x)
+                                local near=math.max(u-4,0)
+                                if near*near+by*by<=784 then
+                                    local list=index[id] or {}
+                                    index[id]=list
+                                    if (u+4)^2+dy*dy<=784 then
+                                        inner[id],interior[id]=true,pi
+                                        list[#list+1]={pi=pi,full=true}
+                                    else
+                                        list[#list+1]=sample
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
             end
         end
     end
@@ -29,22 +54,16 @@ local function roads()
 end
 local function road(x,y)
     local active=package.loaded.path_db.active_paths
-    local k=cell(x,y)
-    for i=-8192,8192,8192 do
-        for j=k+i-1,k+i+1 do
-            local bucket=index[j]
-            if bucket then
-                for _,p in ipairs(bucket) do
-                    local dx,dy=p.x-x,(p.y-y)/.70
-                    -- A phase can toggle routes in place without replacing P.paths.
-                    -- The stage 8 central spawn line crosses the lawn before
-                    -- it joins the roads. It isn't a rally lane for defenders.
-                    if dx*dx+dy*dy<=28*28 and (not active or active[p.pi]~=false)
-                        and not (M.stage==8 and p.pi==6 and p.x<415)
-                        -- Jump entries and glider routes are not walkable lanes.
-                        and not (M.stage==9 and p.pi>=3 and p.pi<=8) then return true end
-                end
-            end
+    local id=floor(x/8)+floor(y/8)*8192
+    local pi=interior[id]
+    if pi and (not active or active[pi]~=false) then return true end
+    local list=index[id]
+    if not list then return false end
+    for _,p in ipairs(list) do
+        if not active or active[p.pi]~=false then
+            if p.full then return true end
+            local dx,dy=p.x-x,(p.y-y)/.70
+            if dx*dx+dy*dy<=784 then return true end
         end
     end
     return false
@@ -75,52 +94,115 @@ end
 function M.clear(e,a,b)
     return not M.active(e) or clear(package.loaded.grid_db,e.nav_grid.valid_terrains or TERRAIN_LAND,a,b)
 end
--- Search the road itself when native A* offers a shortcut through grass.
-local offsets={{8,0},{-8,0},{0,8},{0,-8},{8,8},{8,-8},{-8,8},{-8,-8}}
-local function bend(G,mask,a,b)
-    local queue,first,seen={a},1,{}
-    local function key(p) return p.x+p.y*16384 end
-    seen[key(a)]=true
-    while first<=#queue and first<5200 do
-        local p=queue[first]
-        first=first+1
-        if math.abs(p.x-b.x)<=13 and math.abs(p.y-b.y)<=13 and clear(G,mask,p,b) then
-            local rev={b}
-            while p and p~=a do rev[#rev+1]=p p=seen[key(p)] end
-            local out,last={},a
-            local k=#rev
-            while k>0 do
-                local j=k
-                while j>1 and clear(G,mask,last,rev[j-1]) do j=j-1 end
-                last=rev[j]
-                out[#out+1]=V.v(last.x,last.y)
-                k=j-1
-            end
-            return out
+-- One search tree per origin. Alternatives reuse the frontier. Long searches
+-- resume in slices. Only the current AI decision can issue a movement order.
+local offsets={{8,0,1},{-8,0,-1},{0,8,4096},{0,-8,-4096},
+    {8,8,4097},{8,-8,-4095},{-8,8,4095},{-8,-8,-4097}}
+local function finish(G,mask,a,b,node)
+    local rev={b}
+    while node.parent do rev[#rev+1]=node node=node.parent end
+    local out,last={},a
+    local k=#rev
+    while k>0 do
+        -- Grow and bisect a visible prefix instead of rescanning every
+        -- increasingly long segment along a straight section.
+        local j,stride=k,1
+        while j>1 do
+            local probe=math.max(1,j-stride)
+            if clear(G,mask,last,rev[probe]) then
+                j=probe stride=stride*2
+            elseif stride==1 then break
+            else stride=floor(stride/2) end
         end
+        last=rev[j]
+        out[#out+1]=V.v(last.x,last.y)
+        k=j-1
+    end
+    return out
+end
+local function bend(G,mask,a,b,search)
+    local queue,seen=search.queue,search.visited
+    if not queue then
+        local first={x=a.x,y=a.y,id=0}
+        queue,seen={first},{[0]=first}
+        search.queue,search.visited,search.first=queue,seen,1
+    else
+        local best
+        local dx,dy=b.x-a.x,b.y-a.y
+        for y=math.ceil((dy-13)/8),floor((dy+13)/8) do
+            for key=4096*y+math.ceil((dx-13)/8),4096*y+floor((dx+13)/8) do
+                local q=seen[key]
+                if q and q.order and q.order<search.first and (not best or q.order<best.order)
+                    and clear(G,mask,q,b) then best=q end
+            end
+        end
+        if best then return finish(G,mask,a,b,best) end
+    end
+    local first=search.first
+    while first<=#queue and first<5200 do
+        if search.clock and first%32==1 and search.clock()>=search.deadline then
+            search.first,search.pending=first,true
+            return
+        end
+        local p=queue[first]
+        if math.abs(p.x-b.x)<=13 and math.abs(p.y-b.y)<=13 and clear(G,mask,p,b) then
+            search.first=first
+            return finish(G,mask,a,b,p)
+        end
+        first=first+1
         for _,d in ipairs(offsets) do
-            local q={x=p.x+d[1],y=p.y+d[2]}
-            local id=key(q)
-            if not seen[id] and legal(G,mask,q.x,q.y) and clear(G,mask,p,q) then
-                seen[id]=p queue[#queue+1]=q
+            local id=p.id+d[3]
+            if seen[id]==nil then
+                local x,y=p.x+d[1],p.y+d[2]
+                if not legal(G,mask,x,y) then
+                    seen[id]=false
+                else
+                    local q={x=x,y=y,id=id,parent=p,order=#queue+1}
+                    if clear(G,mask,p,q) then
+                        seen[id]=q queue[q.order]=q
+                    end
+                end
             end
         end
     end
+    search.first=first
 end
-function M.route(e,a,b,allowBend)
+-- No movement here. Advance the frontier between tactical evaluations,
+-- even when the original enemy has already gone. Never retain a target.
+function M.grow(e,s,clock,deadline)
+    if not s.pending or not s.queue or not M.active(e) then return end
+    s.clock,s.deadline,s.pending=clock,deadline,false
+    bend(package.loaded.grid_db,s.mask,s.origin,{x=1e7,y=1e7},s)
+    s.resumed=true
+end
+function M.route(e,a,b,allowBend,search)
     local G=require("grid_db")
     local mask=e.nav_grid.valid_terrains or TERRAIN_LAND
+    -- Airborne units with a native direct-flight flag only need a legal
+    -- destination. Their AI has already filtered terrain in path().
+    if search and e.nav_grid.ignore_waypoints and flying(e) then return {V.v(b.x,b.y)} end
     if not M.active(e) then return G:find_waypoints(a,e.nav_rally.center,b,mask) end
     if not legal(G,mask,b.x,b.y) or not legal(G,mask,a.x,a.y) then return end
     if clear(G,mask,a,b) then return {V.v(b.x,b.y)} end
     if not allowBend or e.nav_grid.ignore_waypoints then return end
+    if search then
+        local way=bend(G,mask,a,b,search)
+        if way and search.resumed then
+            local prev=a
+            for _,p in ipairs(way) do
+                if not clear(G,mask,prev,p) then search.invalid=true return end
+                prev=p
+            end
+        end
+        return way
+    end
     local path=G:find_waypoints(a,e.nav_rally.center,b,mask)
     local last=a
     for _,q in ipairs(path or {}) do
-        if not clear(G,mask,last,q) then return bend(G,mask,a,b) end
+        if not clear(G,mask,last,q) then return bend(G,mask,a,b,{}) end
         last=q
     end
-    if last==a or not clear(G,mask,last,b) then return bend(G,mask,a,b) end
+    if last==a or not clear(G,mask,last,b) then return bend(G,mask,a,b,{}) end
     return path
 end
 -- A melee slot or a knockback can deposit a soldier inside NOWALK. Walk the
@@ -231,6 +313,7 @@ local function slot(e,f,p,...)
 end
 function M.bind(gui,st)
     M.stage=st and st.level_idx
+    roads()
     local U=package.loaded.utils
     if U and U.melee_slot_position and U.melee_slot_position~=M.slotHook then
         local original=U.melee_slot_position

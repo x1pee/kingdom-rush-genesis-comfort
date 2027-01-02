@@ -1,10 +1,15 @@
-# Genesis Expeditions 0.9.7
+# Genesis Expeditions 0.9.8
 
-Balance update for Kingdom Rush Genesis 3.00.018 on Windows. The campaign uses the original roster, towers, spells, upgrades and menus. The wave adjustments, Comfort controls and lower hero panel remain. No extra menus or hotbar are required.
+Gameplay update for Kingdom Rush Genesis 3.00.018 on Windows. The campaign keeps the original roster, Comfort controls and lower hero panel. The hero AI now shares route searches across alternative positions and spreads long searches across frames.
+
+- Open a level IV tower. The lower-left skill has its own icon and three ranks for each of the 17 tower types. A matching rank on another standing tower of the same type costs half price, then a quarter with two or more copies.
+- Ultimate skills still unlock in the upgrade tree and activate automatically at tower level IV. With Last Stand, each knight can hold two nearby ground enemies while attacking the primary target. This replaces the low-health invulnerability.
+- Equip a fourth spell in the normal loadout for campaign battles. Use its icon or Alt+4. It has an independent cooldown.
+- The upper-right speed button toggles between ×1 and ×2 even when Tab hides the damage board. Each battle starts at ×1.
 
 ## Install on Windows
 
-Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.7.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
+Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.8.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
 
 * **Normal game shortcut** — follow the [profile instructions](../README.md#installation) with `expeditions/build/GenesisComfort.lua`. This replaces the previous custom script in the active game profile. Keep your save slots and settings.
 * **Expeditions shortcuts** — open PowerShell in the extracted `expeditions` folder and run the command below with your game directory. This installer updates separate profiles only. Existing profiles keep their saves. New profiles start with copies of available slots. If you play both ways, update both installations.
@@ -61,7 +66,7 @@ Level 3 and 4 knight barracks improve recovery for wounded soldiers who are hold
 
 ## Tower skills
 
-Hero windups shorten at each rank, reaching 25–36% less time at X depending on the hero. The simulation also advances matching non-looping skill animations. The same controller covers 25 secondary tower slots, with 10%, 15% and 20% shorter preparation at skill levels one through three. Only existing per-attack timing fields and identifiable animations are eligible. Passive effects, ordinary shots, projectile flight and ongoing damage intervals keep their original timing.
+Hero windups shorten at each rank, reaching 33–44% less time at X depending on the hero. The simulation also advances matching non-looping skill animations. The same controller covers 25 secondary tower slots, with 10%, 15% and 20% shorter preparation at skill levels one through three. Only existing per-attack timing fields and identifiable animations are eligible. Passive effects, ordinary shots, projectile flight and ongoing damage intervals keep their original timing.
 
 The upgrade wheel displays the base recharge time for the rank being previewed in Russian and English. Targets, shared attack locks and animations can delay a cast. Timers get shorter on 17 branches. Examples include the archer stun, poison volley and tar barrel, each at 15, 14 and 13 seconds. Strong control, instant kills and passive effects keep their original trigger rules. Tests compare all 151 rank descriptions with the stock menu's power IDs.
 
@@ -87,6 +92,7 @@ python -B -X utf8 tests/hotfix.py "<game directory>"
 python -B -X utf8 tests/combat.py "<game directory>"
 python -B -X utf8 tests/budgets.py "<game directory>"
 python -B -X utf8 tests/roster_balance.py "<game directory>"
+python -B -X utf8 tests/extensions.py "<game directory>"
 python -B -X utf8 tests/navigation.py "<game directory>"
 1..4 | ForEach-Object { python -B -X utf8 levels/test_balance.py "<game directory>" --difficulty $_ }
 ```
