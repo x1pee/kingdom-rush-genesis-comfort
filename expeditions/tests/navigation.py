@@ -145,6 +145,45 @@ for i=1,24 do
  P:load(map,{left=-170,right=1194,bottom=0,top=768})
  local samples={}
  local probe={nav_grid={valid_terrains=1}}
+ if i==8 then
+    -- The horizontal line through the grass is a later wave route.
+    local path=P.paths[6][1]
+    local grass=path[67]
+    local home=P.paths[1][1][55]
+    assert(G:cell_type(grass.x,grass.y)==1 and lane.valid(probe,home))
+    P:deactivate_path(6)
+    assert(not lane.valid(probe,grass),"inactive line cuts through the island")
+    assert(not lane.valid(probe,v(72,351)) and not lane.valid(probe,v(93,355)))
+    assert(not lane.route(probe,home,grass,true))
+    local trapped={nav_grid={valid_terrains=1},pos=grass}
+    local rescue=lane.exit(trapped)
+    assert(rescue and lane.valid(probe,rescue),"stranded in center")
+    local U={melee_slot_position=function(a,b) return b.slot,17,true end}
+    local old=package.loaded.utils
+    package.loaded.utils=U
+    local h={template_name="hero_connor",hero={},soldier={},id=1,nav_grid={valid_terrains=1},
+        pos=v(-47,409),nav_rally={center=home,pos=home},health={hp=190,hp_max=230},motion={arrived=true}}
+    local foe={id=2,pos=v(-50,432),slot=v(-34,393),enemy={},health={hp=100,hp_max=100}}
+    local g={selected_entity=h,q_can_set_hero_rally=function()return true end,s2g=function(_,p)return p.x,p.y end}
+    lane.bind(g,{level_idx=8})
+    assert(not g.q_can_set_hero_rally(grass) and lane.valid(h,h.pos) and not lane.valid(h,foe.slot))
+    local slot,n,heading=U.melee_slot_position(h,foe)
+    assert(lane.valid(h,slot) and lane.clear(h,h.pos,slot) and n==17 and heading,"off-road melee slot")
+    local fpos=foe.slot
+    assert(U.melee_slot_position(foe,h)==h.slot and foe.slot==fpos)
+    h.hero=nil
+    assert(lane.valid(h,U.melee_slot_position(h,foe)),"soldier melee slot")
+    package.loaded.utils=old
+    local other=P.paths[7][1][130]
+    assert(lane.valid(probe,other))
+    P:deactivate_path(7)
+    assert(not lane.valid(probe,other),"stale phase routes")
+    P:activate_path(7)
+    assert(lane.valid(probe,other),"reopened road still blocked")
+    P:activate_path(6)
+    assert(not lane.valid(probe,grass),"center is still grass")
+    lane.bind({},{level_idx=9})
+ end
  if i==7 then
     local h={template_name="hero_zefira",hero={},soldier={target_id=2},id=1,nav_grid={valid_terrains=1,waypoints={}},
         pos=v(251,590),nav_rally={center=v(238,554),pos=v(238,554)},health={hp=71,hp_max=241},motion={arrived=true}}

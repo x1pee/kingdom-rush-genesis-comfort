@@ -65,10 +65,18 @@ for id,def in pairs(stats.heroes) do
    a.melee.attacks[1].ts=s.tick_ts
    step(.11) assert(not a.nav_rally.new,id.." cancelled hit")
    step(.29)
+   if id=="hero_connor" then
+    assert(not a.nav_rally.new,"Connor broke his first contact")
+    a.dodge={counter_attack_pending=true}
+    step(1.3) a.melee.attacks[1].ts=s.tick_ts
+    step(.12) step(.27)
+    assert(not a.nav_rally.new,"Connor cancelled parry")
+   else
    assert(a.nav_rally.new and gap(a.nav_rally.pos,f.pos)>50,id.." no dodge")
    arrive(a)
    step(1.35)
    assert(a.nav_rally.new and gap(a.nav_rally.pos,f.pos)<50,id.." no return")
+   end
   end
   a,f=stage_pair(id,485)
   a.health.hp=math.ceil(a.health.hp_max*.14)
@@ -814,7 +822,11 @@ local measurements={}
 for id in pairs(AI.profiles) do
  local n,h,k=duel(id,true)
  local base,hit=duel(id,false)
- assert(n>0 and h<=hit and k>0 and k<=40,id.." movement model")
+ if id=="hero_connor" then
+    assert(n>=base and h<=hit and k==0,"Connor must maintain DPS in a safe duel")
+ else
+    assert(n>0 and h<=hit and k>0 and k<=40,id.." movement model")
+ end
  if AI.profiles[id].reach then assert(n>=base and h<hit,id.." standoff model") end
  blows,taken,baseBlows,baseHits=blows+n,taken+h,baseBlows+base,baseHits+hit
  measurements[#measurements+1]=id.." "..n.."/"..base.." hits received "..h.."/"..hit.." moves "..k
@@ -823,3 +835,100 @@ table.sort(measurements)
 for _,line in ipairs(measurements) do print(line) end
 assert(taken<baseHits and blows>baseBlows)
 print("Model totals",blows,baseBlows,taken,baseHits)
+do
+ local meter=R.pack.meter
+ local A=R.pack.service
+ local hero,foe=stage_pair("hero_connor",500)
+ local function tower(id,level,site)
+    local u={id=id,template_name="tower_knights_"..level,tower={type="knights",level=level,holder_id=site},ui={can_select=true,can_click=true}}
+    s.entities[id]=u
+    return u
+ end
+ local t=tower(3,3,33)
+ s.entities[4]={id=4,soldier={tower_id=3}}
+ s.entities[5]={id=5,bullet={source_id=4}}
+ s.entities[6]={id=6,modifier={source_id=5}}
+ s.entities[7]={id=7,aura={source_id=hero.id}}
+ s.entities[8]={id=8,reinforcement=true}
+ step(.1)
+ local function strike(id,amount,owner)
+    s.damage_queue={{source_id=id,target_id=2,damage_applied=amount,xp_dest_id=owner}}
+    A.damage(R,s) A.damage(R,s)
+ end
+ strike(3,10) strike(4,20) strike(5,30) strike(6,40)
+ strike(7,12) strike(8,999) strike(5,7,3)
+ assert(meter.read(R,t)==107 and meter.read(R,hero)==12 and R.roster[hero].done==12)
+ s.entities[5]=nil
+ strike(5,13)
+ local total,dps=meter.read(R,t)
+ assert(total==120 and dps==12,"projectile attribution")
+ t.tower.upgrade_to="tower_knights_4"
+ s.entities[3]=nil
+ t=tower(9,4,33)
+ step(.36)
+ assert(meter.read(R,t)==120,"upgrade lost damage")
+ s.damage_queue={{source_id=hero.id,target_id=2},{source_id=t.id,target_id=2}}
+ foe.health.hp=50
+ A.snapshot(R,s)
+ for _,d in ipairs(s.damage_queue) do d.damage_applied=40 end
+ foe.health.hp=0
+ A.damage(R,s)
+ assert(meter.read(R,t)==130 and meter.read(R,hero)==52 and R.roster[hero].kills==0,"overkill or duplicate kill")
+ foe.health.hp=200
+ s.tick_ts=11
+ local more=tower(10,4,34)
+ strike(10,96)
+ for i=11,13 do tower(i,1,30+i) strike(i,15+i) end
+ A.tick(R,s)
+ total,dps=meter.read(R,t)
+ assert(total==130 and dps==0 and R.meter.top[1].unit==t and R.meter.top[2].unit==more and #R.meter.top==5,
+     "Sort by damage, never by DPS")
+ local win={size={x=1834,y=768},origin={x=5,y=8},screen_to_view=function(_,x,y)return x,y end}
+ local picked
+ local fake={window=win,mode=1993,c_select_tower=function(ctx,e) assert(ctx.entity==e) picked=e end,
+             c_select_hero=function(ctx) assert(ctx.hero_id==hero.id) picked=ctx.entity end}
+ local function mouse(f,...) f(...) end
+ local function click(i) return meter.click(R,fake,1760,8+76+22*i+10,1,mouse) end
+ assert(click(1) and picked==t)
+ assert(click(2) and picked==more)
+ assert(click(3) and picked==hero)
+ local events=0
+ local function pass()events=events+1 end
+ fake.mousepressed,fake.mousereleased,fake.keypressed=pass,pass,pass
+ local stub={game_gui=fake,store=s}
+ local old=package.loaded["klove.input_state_machine"]
+ package.loaded["klove.input_state_machine"]={last_input="keyboard"}
+ win._damage_table=true
+ up(stage,"bind_battle")(stub)
+ fake:mousepressed(1760,116,1,false)
+ fake:mousereleased(1760,116,1,false)
+ assert(events==0 and picked==t and package.loaded["klove.input_state_machine"].last_input=="keyboard")
+ fake:mousepressed(500,500,1,false)
+ fake:mousereleased(500,500,1,false)
+ assert(events==2,"ordinary clicks must pass through")
+ package.loaded["klove.input_state_machine"]=old
+ assert(click(0) and not click(1) and click(0))
+ assert(not meter.click(R,fake,240,240,1,mouse))
+ s.paused=true assert(not click(1)) s.paused=false
+ local values={}
+ local graphics={setFont=function()end,setColor=function()end,rectangle=function()end,
+     print=function(str,x,y,_,sx,sy) assert(x==x and y==y and sx>0 and sy>0) values[str]=true end}
+ local font={getWidth=function(_,s)return 19*#s end,getHeight=function()return 40 end}
+ for _,width in ipairs({1024,1366,1834}) do
+    win.size.x=width
+    meter.draw(R,fake,graphics,font,true)
+    meter.draw(R,fake,graphics,font,false)
+ end
+ local bar={size={x=390}}
+ meter.tab(R,bar,graphics,font,t,true)
+ meter.tab(R,bar,graphics,font,hero,true)
+ assert(values["DPS  0,0"] and values["УРОН  130"] and values["УРОН  52"] and values["УРОН ЗА БОЙ"])
+ t.tower.sell=true
+ s.entities[t.id]=nil
+ local rebuilt=tower(14,1,33)
+ step(.3)
+ assert(meter.read(R,rebuilt)==0 and R.meter.top[1].unit==more)
+ s=battle()
+ assert(#R.meter.top==0 and meter.read(R,t)==0)
+ print("Battle damage, attribution, DPS expiry, upgrades, overkill, top five, selection and reset OK")
+end

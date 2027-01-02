@@ -44,6 +44,77 @@ local function values(e,v)
     v.hasteSkill=k[6]*casting/100
     v.castRange=k[7]*casting/100
 end
+-- Read the schedule the game actually loaded, including alternate modes.
+-- Ignore one-off scripted summons when budgeting. They still award damage.
+local aliases={bandit_tut="bandit",troll_glider_stage_13_suicide="troll_glider"}
+local function at(x,i)
+    return type(x)=="table" and (x[i] or x[2] or x[1]) or x
+end
+local function budget(R,st,W)
+    local stats=package.loaded["data.balance.balance"]
+    if not W or not stats or not stats.enemies then return end
+    local hp={}
+    for k,f in pairs(stats.enemies) do
+        if type(f)=="table" then
+            for name,b in pairs(f.hp and {[k]=f} or f) do
+                if type(b)=="table" and b.hp then
+                    hp[name]=tonumber(at(b.hp,st.level_difficulty or 2))
+                end
+            end
+        end
+    end
+    local total,count,horizon,seen=0,0,0,0
+    local goal=math.ceil(R.waves*.8)
+    local function add(name,n,wave)
+        if type(name)~="string" or name:find("%s") then return end
+        local key=name:gsub("^enemy_",""):gsub("_jumper_stage_%d+$","")
+        local health=hp[aliases[key] or key]
+        n=tonumber(n) or 1
+        if not health or health<=0 or n<=0 then return end
+        count,total=count+n,total+health*n
+        if wave<=goal then horizon,seen=horizon+health*n,seen+n end
+    end
+    if W.format~="lua" and W.db_cmds and #W.db_cmds>0 then
+        local group=0
+        for _,cmd in ipairs(W.db_cmds) do
+            if cmd.name=="wave" then group=group+1 end
+            for _,spawn in ipairs(cmd.spawns or {}) do add(spawn.enemy,1,group) end
+        end
+    elseif W.db and W.db.groups then
+        for i,g in ipairs(W.db.groups) do
+            for _,w in ipairs(g.waves or {}) do
+                for _,spawn in ipairs(w.spawns or {}) do add(spawn.creep,spawn.max,i) end
+            end
+        end
+    end
+    if count>0 and seen>0 and R.waves>0 then
+        R.budget={count=count,total=total,hp=horizon,seen=seen}
+        R.pack.trace.event(R,nil,"budget",nil,string.format("units=%d hp=%d through=%d hpToGate=%d",count,total,goal,horizon))
+    end
+end
+local function goal(R,e,v)
+    if not R.budget or not e or not v then return end
+    if v.target then return v.target end
+    local stats=package.loaded["data.balance.balance"]
+    local spec=stats and stats.heroes and stats.heroes[e.template_name]
+    local a=spec and (spec.basic_ranged or spec.basic_attack or spec.basic_melee)
+    local lvl=e.hero.level or 1
+    local dps=11
+    if a and a.damage_min and a.damage_max then
+        local lo,hi=tonumber(at(a.damage_min,lvl)),tonumber(at(a.damage_max,lvl))
+        if lo and hi then dps=(lo+hi)*.5/max(.4,tonumber(at(a.cooldown,lvl)) or 1.5) end
+    end
+    -- A hero's sustainable share falls as more heroes compete for hits.
+    -- Cap the estimate by plausible uptime, especially against large bosses.
+    local pace=max(.76,min(1.23,(dps/11)^.42))
+    local share=.079*pace*math.sqrt(2/max(2,R.party or 2))
+    local waves=math.ceil(R.waves*.80)
+    local cap=waves*(105+min(28,dps)*20)
+    local target=min(R.budget.hp*share,cap)
+    v.target=max(100,math.ceil(target*(R.fastRanks and .36 or 1)))
+    R.pack.trace.event(R,e,"xp-goal",nil,"damage="..v.target.." heroes="..(R.party or 1))
+    return v.target
+end
 local function schedule(R,st)
     local W=package.loaded.wave_db
     local start=tonumber(st.player_gold) or 0
@@ -59,16 +130,17 @@ local function schedule(R,st)
     end
     R.wave=tonumber(st.wave_group_number) or 0
 end
-local function limits(R,rank)
+local function limits(R,rank,e,v)
     local n=R.waves or 0
     local scale=n>0 and min(1.35,max(.25,n/15)) or 1
     if R.fastRanks then scale=scale*.36 end
     local gate=not R.fastRanks and n>0 and math.ceil(n*gates[rank]-1e-8) or 0
-    return math.ceil(thresholds[rank]*scale),gate
+    local target=goal(R,e,v)
+    return math.ceil(thresholds[rank]*(target and target/thresholds[5] or scale)-1e-8),gate
 end
 local function advance(R,e,v)
     while v.rank<5 do
-        local cost,gate=limits(R,v.rank+1)
+        local cost,gate=limits(R,v.rank+1,e,v)
         if v.xp<cost or (R.wave or 0)<gate then break end
         v.rank=v.rank+1
         R.pack.trace.event(R,e,"rank",nil,string.format("%d xp=%d kills=%d wave=%d",v.rank,v.xp,v.kills,R.wave))
@@ -140,6 +212,7 @@ local function roster(R,e)
     -- entity's modifiers, HP, animation state or recent attack timestamps.
     local prior=R.fallen[e.template_name]
     if prior and prior.dead and not e.health.dead then
+        v.target,v.defense=prior.target,prior.defense
         v.rank,v.xp,v.done,v.taken,v.kills=prior.rank,prior.xp,prior.done,prior.taken,prior.kills
         v.healed,v.peak,v.deaths=prior.healed,prior.peak,prior.deaths
         R.fallen[e.template_name]=nil
@@ -201,7 +274,15 @@ local function resolve(R,st,d)
         if credit then owner=units[credit.xp_dest_id or credit.source_id] end
     end
     local amount=min(tonumber(d.damage_applied) or 0,target.health.hp_max)
+    local remaining=R.remaining and R.remaining[target]
+    if remaining then
+        amount=min(remaining,amount)
+        R.remaining[target]=remaining-amount
+    end
     if amount<=0 then return end
+    if target.enemy and R.meter then
+        owner=R.pack.meter.credit(R,st,d,amount) or owner
+    end
     local now=st.tick_ts
     local trace=R.pack.trace
     local body=target.enemy and R.recovery and R.recovery[target]
@@ -216,11 +297,14 @@ local function resolve(R,st,d)
         v.taken=v.taken+amount
         v.attacker,v.hit=source,now
         if source.ranged then v.volley=now end
-        award(R,target,v,min(amount,80)*.4)
+        -- Defensive credit remains secondary and cannot be farmed by idling.
+        local credit=min(amount*.20,max(0,v.done*.25-(v.defense or 0)))
+        v.defense=(v.defense or 0)+credit
+        award(R,target,v,credit)
         trace.event(R,target,"hurt",source,"loss="..amount)
     elseif target.enemy and hero(R,owner) then
         local v=roster(R,owner)
-        local kill=target.health.hp<=0 or target.health.dead
+        local kill=(target.health.hp<=0 or target.health.dead) and (not remaining or remaining==amount)
         v.done=v.done+amount
         if kill then v.kills=v.kills+1 end
         local a,b=owner.pos,target.pos
@@ -229,10 +313,22 @@ local function resolve(R,st,d)
         if v.lastTarget and v.lastTarget~=target.id and now-v.attack<.65 then v.group=now end
         v.lastTarget,v.attack,v.distance=target.id,now,dist
         if kill then v.kill=now end
-        award(R,owner,v,amount+(kill and 12 or 0))
+        award(R,owner,v,amount)
         if kill or now>=(v.nextLog or 0) then
             trace.event(R,owner,kill and "kill" or "hit",target,string.format("dealt=%d d=%d",amount,dist))
             v.nextLog=now+.65
+        end
+    end
+end
+-- Cap multiple final blows at the HP the engine could actually remove.
+function M.snapshot(R,st)
+    R.remaining=nil
+    if st~=R.battle or st.paused then return end
+    for _,d in ipairs(st.damage_queue or {}) do
+        local e=st.entities[d.target_id]
+        if e and e.health and type(e.health.hp)=="number" then
+            R.remaining=R.remaining or {}
+            R.remaining[e]=max(0,e.health.hp)
         end
     end
 end
@@ -244,17 +340,19 @@ function M.damage(R,st)
             resolve(R,st,d)
         end
     end
+    R.remaining=nil
 end
-function M.start(R,st)
-    if R.serviceStore==st then return end
-    R.serviceStore=st
-    R.swings={}
-    schedule(R,st)
-    R.roster,R.fallen={},{}
-    R.counted=setmetatable({},{__mode="k"})
+local function bind(R)
     local sim=package.loaded["klove.simulation"]
     local list=sim and sim.systems_on_update
+    local i=R.healthIndex
+    if list and i and list[i]==R.afterHealth and list[i-1]==R.healthSystem and
+        (not R.beforeHealth or list[i-2]==R.beforeHealth) then
+        R.observer=true
+        return
+    end
     R.observer=false
+    R.healthIndex=nil
     if list then
         for i,system in ipairs(list) do
             if system.name=="health" then
@@ -274,25 +372,60 @@ function M.start(R,st)
                         if R.failed.preheal then return end
                         local ok,err=pcall(R.pack.recovery.before_damage,R,store)
                         if not ok then R.failed.preheal=tostring(err) R.log(err) end
+                        M.snapshot(R,store)
                     end})
                 end
+                R.healthSystem=system
+                R.beforeHealth=list[i]~=system and list[i] or (list[i-1] and list[i-1].name=="genesis_healing" and list[i-1] or nil)
+                R.healthIndex=list[i]==system and i+1 or i+2
+                R.afterHealth=list[R.healthIndex]
                 R.observer=true
                 break
             end
         end
     end
+end
+function M.start(R,st,newBattle)
+    if not newBattle and R.serviceStore==st then bind(R) return end
+    R.serviceStore=st
+    -- Restarts reuse the store table. Reset all encounter-local state even
+    -- when the pointer is identical. Hook installation alone is idempotent.
+    R.swings,R.remaining={},nil
+    if R.pack.meter then R.pack.meter.start(R) end
+    R.budget,R.party,R.retryBudget=nil,0,0
+    schedule(R,st)
+    budget(R,st,package.loaded.wave_db)
+    R.roster,R.fallen={},{}
+    R.counted=setmetatable({},{__mode="k"})
+    bind(R)
     R.pack.trace.event(R,nil,"observer",nil,R.observer and "simulation" or "gui")
 end
 function M.tick(R,st)
+    -- Some transitions rebuild the system list after the start signal.
+    local old=R.afterHealth
+    bind(R)
+    if R.observer and R.afterHealth~=old then
+        R.pack.trace.event(R,nil,"observer",nil,"rebound")
+    end
     local wave=tonumber(st.wave_group_number) or 0
     local n=tonumber(st.wave_group_total) or 0
     if n>0 then R.waves=n end
+    if not R.budget and st.tick_ts>=R.retryBudget then
+        R.retryBudget=st.tick_ts+2
+        budget(R,st,package.loaded.wave_db)
+    end
+    if R.budget and (R.party==0 or wave==0) then
+        local nHeroes=0
+        for _,u in pairs(st.entities) do if hero(R,u) then nHeroes=nHeroes+1 end end
+        R.party=max(R.party,nHeroes)
+    end
     if wave~=R.wave then
         R.wave=wave
         R.pack.trace.event(R,nil,"wave",nil,tostring(wave).."/"..R.waves.." fast="..tostring(R.fastRanks))
     end
     if not R.observer or R.failed.damage then M.damage(R,st) end
     for _,e in pairs(st.entities) do
+        if R.meter then R.pack.meter.watch(R,st,e) end
         if hero(R,e) and e.health and e.id then
             local v=roster(R,e)
             if v.dead and not e.health.dead then
@@ -319,13 +452,14 @@ function M.tick(R,st)
             end
         end
     end
+    if R.meter then R.pack.meter.refresh(R,st) end
 end
 function M.progress(R,e)
     local v=R.roster[e]
     if not v then return end
     if v.rank>=5 then return 5,0 end
-    local base=v.rank==0 and 0 or limits(R,v.rank)
-    local cost,gate=limits(R,v.rank+1)
+    local base=v.rank==0 and 0 or limits(R,v.rank,e,v)
+    local cost,gate=limits(R,v.rank+1,e,v)
     local frac=max(0,(v.xp-base)/max(1,cost-base))
     return v.rank,min(frac,.90),gate,cost
 end

@@ -62,7 +62,7 @@ local mod=(function()
 checks = r"""
 end)()
 local R=mod.expedition
-assert(R.version=="0.9.3" and not R.frontier and not R.mission)
+assert(R.version=="0.9.4" and not R.frontier and not R.mission)
 local M=R.pack.recovery
 mod:init()
 mod:init()
@@ -176,7 +176,8 @@ local calls={}
 local font={getWidth=function()return 102 end,getHeight=function()return 40 end}
 local g={setFont=function(f)assert(f==font)end,setColor=function()end,
  print=function(text,px,py,angle,k)
-   if px<175 then assert(px>=128 and px+102*k<=162 and py>=35.5 and py+k*40<=54.7)
+   if py<0 then assert(px>=198 and px+102*k<=386 and py>=-68 and py+k*40<=0)
+   elseif px<175 then assert(px>=128 and px+102*k<=162 and py>=35.5 and py+k*40<=54.7)
    else assert(px>=273 and px+102*k<=383 and py>=6 and py+k*40<=51) end
    calls[#calls+1]=text
  end}
@@ -196,15 +197,18 @@ gui.selected_entity=b
 love.graphics=setmetatable(g,{__index=function()return function()end end})
 up(stage,"bind_hero_panel")(game)
 bar:_draw_children()
-assert(draws==1 and #calls==30 and calls[15]=="+0,4" and gui.comfort_panel_hit)
+assert(draws==1 and #calls==38 and calls[14]=="УРОН  0" and calls[18]=="DPS  0,0" and calls[23]=="+0,4" and gui.comfort_panel_hit)
 gui.selected_entity=nil
 bar:_draw_children()
-assert(draws==2 and #calls==30)
+assert(draws==2 and #calls==38)
 gui.selected_entity=b
 gui.gui_hud_hidden=true
 bar:_draw_children()
-assert(draws==3 and #calls==30)
+assert(draws==3 and #calls==38)
 gui.gui_hud_hidden=false
+gui.selected_entity={id=311,tower={level=4},template_name="tower_archers_4"}
+bar:_draw_children()
+assert(not bar._readoutError and #calls==46 and calls[42]=="УРОН  0" and calls[46]=="DPS  0,0")
 for _,role in ipairs({"enemy","soldier","summon","reinforcement"}) do
  local u={health={hp=19,hp_max=30,armor=.21,magic_armor=.37},melee={attacks={{cooldown=2}}}}
  u[role]={}

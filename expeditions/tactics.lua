@@ -279,6 +279,9 @@ local function back(e,s,f,enemies,now,dest,limit,emergency)
     local dx,dy=e.pos.x-f.pos.x,(e.pos.y-f.pos.y)/.7
     local d=sqrt(dx*dx+dy*dy)
     if d<.01 then dx,dy=-1,0 else dx,dy=dx/d,dy/d end
+    -- A small shuffle inside melee reach cancels a blow but doesn't avoid one.
+    local breakout=emergency and e.template_name=="hero_connor" and e.soldier and e.soldier.target_id and d<=62
+        and max(70,(tonumber(f.melee and f.melee.range) or 46)+12) or 0
     local options={}
     local step=max(14,dest-d)
     local present=risk(e.pos,enemies,f)
@@ -300,7 +303,7 @@ local function back(e,s,f,enemies,now,dest,limit,emergency)
             local home=gap(p,s.home)
             local cost=risk(p,enemies,f)
             local mid=V.v((p.x+e.pos.x)*.5,(p.y+e.pos.y)*.5)
-            if dist>=d+7 and dist<=limit and cost<=present+6 and risk(mid,enemies,f)<=present+10
+            if dist>=max(breakout,d+7) and dist<=limit and cost<=present+6 and risk(mid,enemies,f)<=present+10
                 and home<=(emergency and 215 or 150) then
                 local score=abs(dist-dest)+home*.08+cost*2+abs(theta)*6+crossfire(p)
                 options[#options+1]={p=p,score=score}
@@ -326,7 +329,7 @@ local function back(e,s,f,enemies,now,dest,limit,emergency)
             local p=V.v(e.pos.x+(dx*c-dy*b)*length,e.pos.y+.7*(dy*c+dx*b)*length)
             local mid=V.v((p.x+e.pos.x)*.5,(p.y+e.pos.y)*.5)
             if gap(p,s.home)<=(emergency and 215 or 150)
-                and gap(p,f.pos)>d+8 and gap(p,f.pos)<=limit and gap(mid,f.pos)>50
+                and gap(p,f.pos)>max(breakout,d+8) and gap(p,f.pos)<=limit and gap(mid,f.pos)>50
                 and risk(p,enemies,f)<=present+4 and risk(mid,enemies,f)<=present+6
                 and move(e,s,p,now) then return true end
         end
@@ -339,7 +342,7 @@ local function back(e,s,f,enemies,now,dest,limit,emergency)
             for _,theta in ipairs({1.57,-1.57,.79,-.79,0,1.94,-1.94,2.24,-2.24}) do
                 local c,b=math.cos(theta),math.sin(theta)
                 local q=V.v(e.pos.x+(dx*c-dy*b)*len,e.pos.y+.7*(dy*c+dx*b)*len)
-                if gap(q,f.pos)>d+7 and gap(q,f.pos)<=limit and gap(q,s.home)<=215
+                if gap(q,f.pos)>max(breakout,d+7) and gap(q,f.pos)<=limit and gap(q,s.home)<=215
                     and risk(q,enemies,f)<=present+4 and traversable(grid,e.nav_grid.valid_terrains,q) and (not M.lane or M.lane.valid(e,q)) then
                     if move(e,s,q,now) then return true end
                     budget=budget-1
@@ -473,7 +476,7 @@ local function melee(e,s,p,f,d,near,enemies,now)
     -- Intercept a lone straggler just outside native block radius, but keep
     -- defenders near their post. Only consent to one small approach per cooldown.
     local fence=(style=="guard" or style=="shield") and 64 or 88
-    if d>52 and d<fence and gap(s.home,f.pos)<fence and not s.strike
+    if d>(style=="risk" and 37 or 52) and d<fence and gap(s.home,f.pos)<fence and not s.strike
         and now>=(s.intercept or 0) and e.health.hp>e.health.hp_max*p.resume
         and not f.boss and not f.enemy.boss and not f.health.ignore_damage
         and not (e.soldier and e.soldier.target_id) then
@@ -500,7 +503,9 @@ local function melee(e,s,p,f,d,near,enemies,now)
     if (style=="cleave" or style=="burn") and near>=2 and hp>.55 then return end
     if style=="duel" and f.health.hp/f.health.hp_max<.25 then return end
     if style=="parry" and e.dodge and (e.dodge.active or e.dodge.counter_attack_pending) then return end
-    if style=="risk" and hp<.40 and hp>.30 and nextEnemy>now+.25 then return end
+    -- Connor needs contact for his counter and combat recovery. Break away
+    -- from a real threat, never on a prediction from his own swing clock.
+    if style=="risk" then s.reason="hold-contact" return end
     local span=max(54,(tonumber(f.melee.range) or 40)+8,d+p.step)
     if span>90 then return end
     local speed=max(25,tonumber(e.motion.max_speed) or 60)
@@ -617,10 +622,14 @@ local function plan(e,p,game,R,enemies,now)
         end
     end
     local job=R.jobs[e]
-    if R.pack.strike and not (job and job.guard) and not rally.new and e.motion.arrived~=false
+    local berserker=p.style=="risk"
+    local parry=berserker and e.dodge and (e.dodge.active or e.dodge.counter_attack_pending)
+    local winding=now<s.busy or casting(e,now,s)
+    if R.pack.strike and not (job and job.guard) and not parry and not (berserker and winding) and not rally.new and e.motion.arrived~=false
         and not e.in_cinematic then
         local threat,radius,remaining=R.pack.strike.danger(R,e,now)
         if threat and not (s.dodgeUntil and now<s.dodgeUntil)
+            and (not berserker or hpRatio<=p.low or lethal_at(e,e.pos,enemies))
             and (p.reach or hpRatio<p.resume or not (p.style=="shield" or p.style=="guard")) then
             local dest=math.max(radius+12,p.reach and p.min+12 or 0)
             if back(e,s,threat,enemies,now,dest,math.max(dest+42,120),true) then
@@ -633,7 +642,7 @@ local function plan(e,p,game,R,enemies,now)
     end
     local archer,dist,outer,pressure,focused=R.pack.director.exposed(e,R,now)
     local crossfire=p.reach and (pressure>=3 or pressure>=2 and focused and hpRatio<.65)
-    if not pressed and not crossfire and (now<s.busy or casting(e,now,s)) then s.reason="windup" return end
+    if not pressed and not crossfire and winding then s.reason="windup" return end
     local walking=rally.new or (e.motion.arrived==false and not (e.soldier and e.soldier.target_id))
     if walking and not s.automatic then s.reason="player-move" return end
     if not walking then s.automatic,s.transfer=nil,nil end
@@ -677,6 +686,15 @@ local function plan(e,p,game,R,enemies,now)
         and not lethal_at(e,s.home,enemies) and not marked and shooters<2
         and s.breakAt and now-s.breakAt>=2.4 and burst==0
     if rallyWall then critical=false end
+    if berserker and alive(blocked) and not lethal then
+        if parry then s.reason="counter" return end
+        -- Hold through light pressure. Leave on a burst, a real health
+        -- emergency or a lethal next blow. Do not recoil on every block.
+        if hp>p.low and burst<.16 and near<4 then
+            critical=false
+            s.healing,s.return_at,s.regroup=nil,nil,nil
+        end
+    end
     if walking then
         s.reason="moving"
         if s.transfer and (not alive(s.transfer) or j and j.urgent and j.f~=s.transfer
@@ -817,8 +835,8 @@ function M.tick(R,game)
                 local last=s.last or e.pos
                 local rate=R.pack.recovery.rate(e) or 0
                 local f=s.foe
-                R.pack.trace.event(R,e,s.reason,f,string.format("d=%d to=%d,%d regen=%.1f cd=%.2f",
-                    f and math.floor(gap(e.pos,f.pos)) or 0,last.x,last.y,rate,max(0,(s.next_hit or 0)-now)))
+                R.pack.trace.event(R,e,s.reason,f,string.format("d=%d to=%d,%d regen=%.1f cd=%.2f block=%s",
+                    f and math.floor(gap(e.pos,f.pos)) or 0,last.x,last.y,rate,max(0,(s.next_hit or 0)-now),tostring(e.soldier and e.soldier.target_id or "-")))
                 if s.moved and s.accelerated then
                     R.pack.trace.event(R,e,"step",nil,string.format("speed=%d->%d",s.normal,s.accelerated))
                 end

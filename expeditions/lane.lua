@@ -15,19 +15,20 @@ local function roads()
     if not P or not P.paths or not P.paths[1] or not P.paths[1][1] then return end
     if source==P.paths and map==P.paths[1][1] then return index end
     source,map,index=P.paths,P.paths[1][1],{}
-    for _,line in pairs(source) do
+    for pi,line in pairs(source) do
         if type(line)=="table" and type(line[1])=="table" then
             for _,p in ipairs(line[1]) do
                 local id=cell(p.x,p.y)
                 local bucket=index[id] or {}
                 index[id]=bucket
-                bucket[#bucket+1]=p
+                bucket[#bucket+1]={x=p.x,y=p.y,pi=pi}
             end
         end
     end
     return index
 end
 local function road(x,y)
+    local active=package.loaded.path_db.active_paths
     local k=cell(x,y)
     for i=-8192,8192,8192 do
         for j=k+i-1,k+i+1 do
@@ -35,7 +36,11 @@ local function road(x,y)
             if bucket then
                 for _,p in ipairs(bucket) do
                     local dx,dy=p.x-x,(p.y-y)/.70
-                    if dx*dx+dy*dy<=28*28 then return true end
+                    -- A phase can toggle routes in place without replacing P.paths.
+                    -- The stage 8 central spawn line crosses the lawn before
+                    -- it joins the roads. It isn't a rally lane for defenders.
+                    if dx*dx+dy*dy<=28*28 and (not active or active[p.pi]~=false)
+                        and not (M.stage==8 and p.pi==6 and p.x<415) then return true end
                 end
             end
         end
@@ -130,18 +135,22 @@ function M.exit(e,threats)
         end
         return total
     end
-    for d=4,92,4 do
+    for d=4,176,4 do
         for i=0,23 do
             local angle=i*math.pi/12
             local dx,dy=math.cos(angle),.7*math.sin(angle)
             local x,y=a.x+d*dx,a.y+d*dy
             if legal(G,mask,x,y) then
                 local ok=true
-                local entered=false
+                local entered,walkable=false,false
                 for j=2,d,2 do
-                    local c=G:cell_type(a.x+j*dx,a.y+j*dy)
-                    if c and band(c,mask)~=0 and band(c,TERRAIN_NOWALK or 256)==0 then entered=true
-                    elseif entered or c~=start then ok=false break end
+                    local px,py=a.x+j*dx,a.y+j*dy
+                    local c=G:cell_type(px,py)
+                    if entered and not road(px,py) then ok=false break end
+                    if c and band(c,mask)~=0 and band(c,TERRAIN_NOWALK or 256)==0 then
+                        walkable=true
+                        entered=entered or road(px,py)
+                    elseif walkable or c~=start then ok=false break end
                 end
                 if ok then
                     local score=d+danger(x,y)
@@ -191,7 +200,40 @@ function M.squads(R,st)
         end
     end
 end
-function M.bind(gui)
+-- Native blocking walks straight to a separate slot, bypassing rally paths.
+-- Keep the block and its orientation. Move only the allied endpoint.
+local function slot(e,f,p,...)
+    if not (p and p.x and e and not e.enemy and e.soldier and e.nav_grid and e.pos
+        and not e.in_cinematic and f and f.enemy and f.pos and M.active(e)
+        and M.valid(e,e.pos)) or M.clear(e,e.pos,p) then return p,... end
+    local a,b=e.pos,f.pos
+    local function fit(q)
+        if M.valid(e,q) and M.clear(e,a,q) then return q end
+    end
+    for i=1,8 do
+        local t=i/8
+        local q=fit(V.v(p.x+(b.x-p.x)*t,p.y+(b.y-p.y)*t))
+        if q then return q,... end
+    end
+    -- A bend can keep the enemy's position itself out of reach.
+    -- Stop on our side of it, without reissuing a move every frame.
+    for i=1,7 do
+        local t=i/8
+        local q=fit(V.v(b.x+(a.x-b.x)*t,b.y+(a.y-b.y)*t))
+        if q then return q,... end
+    end
+    return V.v(a.x,a.y),...
+end
+function M.bind(gui,st)
+    M.stage=st and st.level_idx
+    local U=package.loaded.utils
+    if U and U.melee_slot_position and U.melee_slot_position~=M.slotHook then
+        local original=U.melee_slot_position
+        M.slotHook=function(e,f,...)
+            return slot(e,f,original(e,f,...))
+        end
+        U.melee_slot_position=M.slotHook
+    end
     if gui._lane93 then return end
     gui._lane93=true
     for _,k in ipairs({"q_can_set_hero_rally","q_can_set_re_rally"}) do

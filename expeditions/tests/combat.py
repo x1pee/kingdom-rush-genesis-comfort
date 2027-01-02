@@ -67,5 +67,27 @@ st.damage_queue={{source_id=1,target_id=2,value=75,damage_type=1,damage_result=0
 st.tick_ts=3
 for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,3,st)end
 assert(f.health.hp<=0 and not next(R.failed),"healing cannot hide lethal damage")
-return "Native health dispatch, freshness, pre-damage healing and lethal hit OK"''',[("sys","all/systems.lua"),("simulator","lib/klove/simulation.lua")]))
+-- Restart the same map with the same store object, as on a quick retry.
+sim:init(st,{health=systems.health},{"health"},1/30)
+st.entities={e,f} st.tick_ts=0 st.paused=false st.wave_group_number=0
+f.health.hp=110 f.health.dead=false e.unit.damage_factor=1
+local fresh={source_id=1,target_id=2,value=75,damage_type=1,damage_result=0}
+st.damage_queue={fresh}
+M.start(R,st,true)
+assert(#sim.systems_on_update==3 and not R.roster[e],"lost observers on retry")
+recovery.start(R)
+for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,0,st)end
+M.tick(R,st)
+assert(R.roster[e].xp==25 and R.roster[e].done==25,"fresh strike after retry")
+-- A later simulation reset must preserve this battle's totals.
+sim.systems_on_update={systems.health}
+M.tick(R,st)
+assert(#sim.systems_on_update==3 and R.roster[e].xp==25,"late registration")
+e.health.immune_to=0 e.health.last_damage_types=0 e.health.spiked_armor=0
+st.damage_queue={{source_id=2,target_id=1,value=75,damage_type=1,damage_result=0}}
+st.tick_ts=1
+for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,1,st)end
+M.tick(R,st)
+assert(R.roster[e].taken==25 and R.roster[e].xp==30 and not next(R.failed),"damage after retry")
+return "Native health dispatch, lethal hit, reused store, rebind and two-way XP OK"''',[("sys","all/systems.lua"),("simulator","lib/klove/simulation.lua")]))
 test()

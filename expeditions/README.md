@@ -1,10 +1,10 @@
-# Genesis Expeditions 0.9.3
+# Genesis Expeditions 0.9.4
 
 Balance update for Kingdom Rush Genesis 3.00.018 on Windows. The campaign uses the original roster, towers, spells, upgrades and menus. The wave adjustments, Comfort controls and lower hero panel remain. No extra menus or hotbar are required.
 
 ## Install on Windows
 
-Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.3.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
+Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.4.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
 
 * **Normal game shortcut** — follow the [profile instructions](../README.md#installation) with `expeditions/build/GenesisComfort.lua`. This replaces the previous custom script in the active game profile. Keep your save slots and settings.
 * **Expeditions shortcuts** — open PowerShell in the extracted `expeditions` folder and run the command below with your game directory. This installer updates separate profiles only. Existing profiles keep their saves. New profiles start with copies of available slots. If you play both ways, update both installations.
@@ -23,13 +23,17 @@ The team planner draws on [OpenHyperAI base defense](https://github.com/forest0x
 
 ## Veterancy
 
-Inspired by [Forged Alliance Forever](https://www.faforever.com/scfa-vs-faf), heroes earn credit from applied damage even if someone else finishes the target. A kill adds 12 points. Taking a hit grants 40% of the damage, capped at 32 points per hit. For a fifteen-wave battle the five ranks require 180, 480, 1000, 1900 and 3300 points and unlock from waves 1, 3, 6, 9 and 12. Shorter and longer battles scale the costs and gates. A start of at least 5000 gold skips wave gates and costs 36% of normal XP. Damage, reserve HP, attack rate, reach, recovery and eligible skill timers use per-hero curves. The five small marks below the selected hero's health show progress. The next battle starts fresh.
+Inspired by [Forged Alliance Forever](https://www.faforever.com/scfa-vs-faf), heroes earn credit from applied damage even if someone else finishes the target. A point of applied damage gives one XP. Incoming damage adds 20% credit up to a quarter of damage dealt. The budget uses scheduled enemy HP through the final promotion gate for the current difficulty, party size and a hero's starting attack profile. Missing schedule data falls back to wave-scaled costs. A fifteen-wave battle opens ranks on waves 1, 3, 6, 9 and 12. Shorter and longer battles scale the costs and gates. A start of at least 5000 gold skips wave gates and costs 36% of normal XP. Damage, reserve HP, attack rate, reach, recovery and eligible skill timers use per-hero curves. The five small marks below the selected hero's health show progress. The next battle starts fresh.
 
 ## Local battle journal
 
 Genesis-AI.log and Genesis-AI.previous.log are bounded to 768 KiB each under the active game identity. No upload or account data. See [the Russian verification checklist](CHECKLIST-RU.md) for field meanings and limitations. The journal and all changes start on the next launch.
 
 ## Recovery
+
+The upper-right table ranks up to five selectable towers and heroes by cumulative damage this battle. Click a row to select its owner or the heading to fold the list. The info bar shows cumulative damage and a rolling ten-second DPS average in game time. The owner gets credit for traced summons, soldiers, projectiles and effects. Unattributed damage stays unassigned. Upgrading a tower keeps the total. Selling it clears its place on the board.
+
+Quick retries reset the battle counters and restore the damage handlers. Ground units check open routes and melee positions. Connor can keep fighting during his attack cooldown and protect his counter instead of walking out of contact after each attack.
 
 The green number on the selected unit's health bar is current passive HP per second. The lower panel shows attack cadence and both resistance percentages. Hover for additional statistics. On tier-four towers a repeat purchase of the same skill and rank costs half price with one other trained tower of that type, or a quarter with at least two. All 15 roster heroes use individual level curves with separate growth for reserve HP and recovery. Connor recovers most during low-health exchanges, Rhodes after disengaging, while Malik and Bolin heal slowly. [Balance references and calculations in Russian](REFERENCES-RU.md). Allies including soldiers, summons and reinforcements recover during combat. Five simulation seconds after the last hit, each wounded hero gets an individual base recovery multiplier from 1.5 to 7.5. Other allies get five times their normal base rate. A hit resets the timer. Movement and attacks alone never reset the timer. Full health and death discard stored fractions. Healing spells stay separate.
 
@@ -53,6 +57,7 @@ Run from this directory using 64-bit Python and a trusted local installation.
 python -B -X utf8 build.py
 python -B -X utf8 tests/hotfix.py "<game directory>"
 python -B -X utf8 tests/combat.py "<game directory>"
+python -B -X utf8 tests/budgets.py "<game directory>"
 python -B -X utf8 tests/roster_balance.py "<game directory>"
 python -B -X utf8 tests/navigation.py "<game directory>"
 1..4 | ForEach-Object { python -B -X utf8 levels/test_balance.py "<game directory>" --difficulty $_ }
