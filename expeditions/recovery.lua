@@ -359,6 +359,7 @@ local function account(R,store,e,s,now,dt,rate)
     end
     -- Do not interfere with scripted transitions or rescale a changed health pool.
     if h.ignore_damage or h.invulnerable then return 0 end
+    local eclipse=R.fourth and R.pack and R.pack.fourth and R.pack.fourth.eclipsed(R,store,e)
     if s.trait then s.reserve=min(s.reserveMax,s.reserve+.2*removed) end
     s.pool=min(s.burstLimit,s.pool+dt*s.burstLimit/8)
     if s.maxhp==maximum then
@@ -366,6 +367,11 @@ local function account(R,store,e,s,now,dt,rate)
         local recovered=max(0,h.hp-expected)
         -- The stock troll script may also inject 3/4 HP every half
         -- second. Replace that pulse with our continuous equivalent.
+        if eclipse and recovered>0 and not M.boss(e) then
+            -- Do not spend the target's healing budget on prevented healing.
+            h.hp=expected
+            recovered=0
+        end
         if s.trait and recovered>0 and recovered<=s.trait.pulse and now>=(s.nativeAfter or 0) then
             h.hp=expected
             s.nativeAfter=now+s.trait.period*.7
@@ -387,6 +393,7 @@ local function account(R,store,e,s,now,dt,rate)
             end
         end
     end
+    if eclipse then return 0 end
     if s.trait then return s.reserve>=1 and s.trait.rate or 0 end
     if s.allowance<1 or now<(s.suppressed or 0) or s.pool<1 then return 0 end
     return rate

@@ -1,4 +1,4 @@
-local R={pack={},failed={},version="0.9.8"}
+local R={pack={},failed={},version="0.9.9"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -36,6 +36,7 @@ local function start(game)
     call("cadence.start",R.pack.cadence.install)
     R.pack.tactics.start(R)
     call("loadout.start",R.pack.loadout.start,R,game)
+    call("crests.prepare",R.pack.crests.prepare,love.graphics)
     call("wheel.start",R.pack.wheel.start,R,game)
     call("fourth.start",R.pack.fourth.start,R,st)
     call("line.start",R.pack.line.start,R)

@@ -8,7 +8,7 @@ game=Path(sys.argv[1])
 def module(key):
     return "local "+key+"=(function()\n"+(root/(key+".lua")).read_text("utf8")+"\nend)()\n"
 
-print(run(game,"FPS=30\n"+module("fourth")+"local stock=balance()\n"+(root/"tests/fourth.lua").read_text("utf8"),
+print(run(game,"FPS=30\n"+module("fourth")+module("recovery")+"local stock=balance()\n"+(root/"tests/fourth.lua").read_text("utf8"),
     [("balance","kr6/data/balance/balance.lua")]))
 print(run(game,module("meter")+r"""
 local noop
@@ -83,7 +83,7 @@ print(run(game,"FPS=30\n"+"".join(module(k) for k in ("fourth","wheel","loadout"
 local fake
 local function new()
  local t={}
- return setmetatable(t,{__call=function(f,...) return new() end,__index=function(t,k) if k=="new" then return function()return new()end end return new() end})
+ return setmetatable(t,{__call=function(f,...) return new() end,__index=function(t,k) if k=="x" or k=="y" then return 50 elseif k=="_comfortIcon" then return nil elseif k=="new" then return function()return new()end end return new() end})
 end
 fake=new()
 local oldrequire=require
@@ -153,6 +153,32 @@ g.tower_menu_tooltip=fake
 defs.upgrades.get_upgrade=function()return nil end
 TowerMenuButton._comfortWheel=false TowerMenu._comfortShow=false
 wheel.start(R,game)
+for k in pairs(defs) do
+    if k:match("game_gui_data") then for n,v in pairs(locations) do defs[k][n]=v end end
+end
+g.game_gui_data=locations
+local images=0
+local function verifyControl(config,e,kind)
+    local btn=new()
+    TowerMenuButton.initialize(btn,config,e)
+    assert(btn.button._comfortIcon==true)
+    local image=btn.button
+    local saved,drawn=crests.draw,0
+    btn._disabled,btn.click_disabled,image.disabled,image.hidden=false,false,false,false
+    crests.draw=function(_,k,x,y,size,disabled)
+        assert(k==kind and x==25 and y==25 and size==50)
+        assert((not not disabled)==(st.player_gold==0))
+        drawn=drawn+1
+    end
+    local gold=st.player_gold
+    image:draw()
+    st.player_gold=0 image:draw()
+    st.player_gold=gold
+    image.hidden=true image:draw()
+    assert(drawn==2 and not R.failed.crest,kind.." icon state")
+    crests.draw=saved
+    images=images+1
+end
 local n,buys=0,0
 for kind,spec in pairs(fourth.spec)do
     local config,used=nil,{}
@@ -167,6 +193,7 @@ for kind,spec in pairs(fourth.spec)do
         local e={id=n,tower={type=kind,spent=0,level=4},powers={}}
         st.entities[e.id]=e
         wheel.attach(R,e)
+        if count==0 then verifyControl(config,e,kind) end
         local btn={ufx=fake,disable=function()end,button=fake,parent={entity=e},entity=e,item=config,
             power_buttons={fake,fake,fake},deselect=function()end}
         local p=e.powers.skill_d
@@ -187,8 +214,8 @@ for kind,spec in pairs(fourth.spec)do
         assert(st.player_gold==before)
     end
 end
-assert(n==51 and buys==153)
-return "17 wheels, 153 native purchases with both discount steps, locked and max ranks OK"
+assert(n==51 and buys==153 and images==17)
+return "17 native button constructors, 17 wheels, 153 native purchases with both discount steps, locked and max ranks OK"
 """,[("native","sequels/game_gui.lua"),("menus","kr6/data/tower_menus_data.lua"),("hud","kr6-desktop/data/game_gui_data.lua")]))
 
 print(run(game,module("line")+r"""

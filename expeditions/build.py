@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import base64
 root=Path(__file__).resolve().parent
 def read(p):return (root/p).read_text('utf-8-sig')
 def change(s,a,b):
@@ -13,6 +14,10 @@ for name,source in (('levels','levels/module'),('roads','levels/roads'),('land',
     if not path.exists():
         raise RuntimeError('Missing module '+name)
     code=read(path)
+    if name=="crests":
+        data=(root/"assets/crests.png").read_bytes()
+        assert data[:8]==b"\x89PNG\r\n\x1a\n"
+        code=change(code,"__EMBED_CRESTS__",base64.b64encode(data).decode("ascii"))
     modules.append('R.pack.'+name+'=(function()\n'+code+'\nend)()\n')
 s=change(base,'function mod:init()',change(read('core.lua'),'-- @MODULES@','\n'.join(modules))+'\nfunction mod:init()')
 s=change(s,'    bind_targeting(game)\n','    bind_targeting(game)\n    setup(game)\n')

@@ -31,8 +31,13 @@ local function decorate(R,btn)
         local g=love.graphics
         g.push("all")
         g.setShader()
+        local p=btn.entity and btn.entity.powers and btn.entity.powers.skill_d
+        local price=p and p.price[p.level+1]
+        local grey=btn.click_disabled or btn._disabled or self.disabled==true
+            or price and R.battle and R.battle.player_gold<price
+            or type(self.image_name)=="string" and self.image_name:find("_disabled",1,true)
         local ok,err=pcall(R.pack.crests.draw,g,item._crest,self.size.x*.5,self.size.y*.5,
-            math.min(self.size.x,self.size.y),btn.click_disabled or btn._disabled)
+            math.min(self.size.x,self.size.y),grey)
         g.pop()
         if not ok and not R.failed.crest then R.failed.crest=tostring(err) R.log(err) end
     end

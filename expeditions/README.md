@@ -1,4 +1,4 @@
-# Genesis Expeditions 0.9.8
+# Genesis Expeditions 0.9.9
 
 Gameplay update for Kingdom Rush Genesis 3.00.018 on Windows. The campaign keeps the original roster, Comfort controls and lower hero panel. The hero AI now shares route searches across alternative positions and spreads long searches across frames.
 
@@ -7,9 +7,15 @@ Gameplay update for Kingdom Rush Genesis 3.00.018 on Windows. The campaign keeps
 - Equip a fourth spell in the normal loadout for campaign battles. Use its icon or Alt+4. It has an independent cooldown.
 - The upper-right speed button toggles between ×1 and ×2 even when Tab hides the damage board. Each battle starts at ×1.
 
+## Fourth branches
+
+The lower-left slot uses the native price tag, rank pips and confirmation. Each of the 17 new illustrations has a color and a disabled frame, embedded in the single script by `build.py`. The top three branches, global unlocks and hero progression stay intact.
+
+Placement changes how these abilities play. Station soldiers near a ranger to call volleys on marked enemies. Align a sniper with a straight road to pierce the column, or cover a bend with a bouncing cannonball. Keep enemies together to complete a lightning circuit. Split them up to let the hunters finish a pounce. Eclipse interrupts regeneration and stops incoming healing on regular enemies. Mines pay for up to three marked kills per wave per mine.
+
 ## Install on Windows
 
-Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.8.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
+Extract the [complete source archive](https://github.com/x1pee/kingdom-rush-genesis-comfort/archive/refs/tags/expeditions-v0.9.9.zip). Launch your copy of the game at least once, create a save, then close the game. Back up your profile before installing. Choose the installation that matches how you launch the game.
 
 * **Normal game shortcut** — follow the [profile instructions](../README.md#installation) with `expeditions/build/GenesisComfort.lua`. This replaces the previous custom script in the active game profile. Keep your save slots and settings.
 * **Expeditions shortcuts** — open PowerShell in the extracted `expeditions` folder and run the command below with your game directory. This installer updates separate profiles only. Existing profiles keep their saves. New profiles start with copies of available slots. If you play both ways, update both installations.
@@ -93,6 +99,7 @@ python -B -X utf8 tests/combat.py "<game directory>"
 python -B -X utf8 tests/budgets.py "<game directory>"
 python -B -X utf8 tests/roster_balance.py "<game directory>"
 python -B -X utf8 tests/extensions.py "<game directory>"
+python -B -X utf8 tests/crests.py "<game directory>"
 python -B -X utf8 tests/navigation.py "<game directory>"
 1..4 | ForEach-Object { python -B -X utf8 levels/test_balance.py "<game directory>" --difficulty $_ }
 ```

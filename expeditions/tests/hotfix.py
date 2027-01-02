@@ -62,7 +62,7 @@ local mod=(function()
 checks = r"""
 end)()
 local R=mod.expedition
-assert(R.version=="0.9.8" and not R.frontier and not R.mission)
+assert(R.version=="0.9.9" and not R.frontier and not R.mission)
 local M=R.pack.recovery
 mod:init()
 mod:init()
