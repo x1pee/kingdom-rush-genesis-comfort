@@ -18,7 +18,7 @@ local rates={
     hero_ignus={0.83,0.87,5.6},
     hero_gerald={0.94,0.97,7},
     hero_rhodes={1.15,1.2,7.5},
-    hero_malik={0.11,0.1,2.2},
+    hero_malik={0.90,0.84,4.4},
 }
 local rest={}
 for id,v in pairs(rates) do rest[id]=v[3] end
@@ -70,8 +70,13 @@ local function personal(e,v,now)
     local hp=h.hp/h.hp_max
     local skills=e.hero.skills
     local a,b=skill(skills,"skill_a"),skill(skills,"skill_b")
-    -- Separate reserve HP from healing progression.
+    -- Only a portion of rank HP improves passive recovery. A wounded front
+    -- liner still heals under fire, independently of the five-second rest.
     local factor=1+(v.sustain or 0)
+    if not guests[name] then
+        local front=current and current.pack.service and current.pack.service.rate(e)>1
+        factor=factor*(1+(v.rank or 0)*(front and .018 or .009))
+    end
     local extra=0
     if guests[name] then
         if name=="hero_stage_18_denas" then
@@ -103,7 +108,8 @@ local function personal(e,v,now)
     elseif name=="hero_rhodes" then
         if block and hp<.7 then extra=h.hp_max*(.009+.003*b) end
     elseif name=="hero_malik" then
-        if group and close then extra=h.hp_max*(.001+.00025*b) end
+        if block and hp<.6 then extra=h.hp_max*(.0016+.00025*a) end
+        if group and close then extra=extra+h.hp_max*(.0014+.00025*b) end
     elseif name=="hero_oni" then
         if close and hp<.55 then extra=.55+.19*b end
     elseif name=="hero_connor" then
@@ -118,6 +124,7 @@ local function personal(e,v,now)
         if group or active(v.kill,now,1.5) then extra=1+.28*b end
     end
     -- Do not multiply temporary combat sustain by the separate rest bonus.
+    if name=="hero_connor" then extra=min(extra,h.hp_max*.065/(v.signature or 1)) end
     return factor,extra*(v.signature or 1)
 end
 -- The UI's A slot corresponds to the soldier's B power in Genesis 3.00.018.

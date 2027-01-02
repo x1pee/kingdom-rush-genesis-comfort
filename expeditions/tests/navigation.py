@@ -251,7 +251,7 @@ for i=1,24 do
  for _,hero in ipairs(roster) do
     if not AI.profiles[hero].reach then
         local speed=({hero_gerald=75,hero_rhodes=64,hero_connor=84,hero_malik=75,hero_oni=88,hero_ignus=85,hero_princess=76})[hero]
-        for _,pace in ipairs({data.heroes[hero].speed,speed,speed*1.28}) do
+        for _,pace in ipairs({data.heroes[hero].speed,speed,speed*(hero=="hero_malik" and 1.02 or 1.05)}) do
         local first=mid[n+35]
         local hit={basic_attack=true,cooldown=1.5,ts=-10,hit_time=.25}
         local h={template_name=hero,hero={},id=1,nav_grid={valid_terrains=1,waypoints={}},

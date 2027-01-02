@@ -22,7 +22,7 @@ for module in ("service","recovery","tactics","panel"):
 
 checks=r"""
 local M,V,A=R.pack.recovery,R.pack.service,R.pack.tactics
-local report={"Категория;Профиль;Сложность или уровень;ОЗ;Базовые ОЗ/с;После 5 с;Лимит лечения за жизнь;Макс. секунд среди 4 сценариев;Ранг;Базовый % ОЗ/с;После отдыха % ОЗ/с;Множитель урона;Возрождение, с;Бонус скорости %;Бонус дальности %;Снижение перезарядки %;Бонус регена %"}
+local report={"Категория;Профиль;Сложность или уровень;ОЗ;Базовые ОЗ/с;После 5 с;Лимит лечения за жизнь;Макс. секунд среди 4 сценариев;Ранг;Базовый % ОЗ/с;После отдыха % ОЗ/с;Множитель урона;Возрождение, с;Бонус скорости %;Бонус дальности %;Снижение перезарядки %;Бонус регена %;Сокращение применения %;Скорость без рывка"}
 local seq={}
 local function add(kind,key,level,hp,rate,rest,budget,time,rank,damage,revive,v)
     local id=seq[key]
@@ -33,7 +33,7 @@ local function add(kind,key,level,hp,rate,rest,budget,time,rank,damage,revive,v)
     end
     report[#report+1]=table.concat({kind,id,level,hp,rate,rest,budget or "-",time or "-",rank or "-",
         string.format("%.4f",100*rate/hp),type(rest)=="number" and string.format("%.4f",100*rest/hp) or "-",
-        damage or "-",revive or "-",v and v.haste*100 or "-",v and v.reach*100 or "-",v and v.hasteSkill*100 or "-",v and v.sustain*100 or "-"},";"):gsub("%.",",")
+        damage or "-",revive or "-",v and v.haste*100 or "-",v and v.reach*100 or "-",v and v.hasteSkill*100 or "-",v and v.sustain*100 or "-",v and v.castCut*100 or "-",v and v.walk or "-"},";"):gsub("%.",",")
 end
 local function sorted(t)
     local keys={} for k in pairs(t) do keys[#keys+1]=k end
@@ -72,6 +72,7 @@ local function friendly(path,name,level,hp,role,spec)
     end
     if role=="hero" then
         e.hero={level=level,skills={}} e.unit.damage_factor=1
+        e.motion={max_speed=spec and spec.speed}
         if stats.heroes[name] then e.health.dead_lifetime=stats.heroes[name].dead_lifetime end
     elseif path:match("^powers%.") then
         e.reinforcement={} e.level=level
@@ -92,15 +93,14 @@ local function friendly(path,name,level,hp,role,spec)
         assert(A.profile(e),path)
         local v=R.roster[e]
         local wall=name=="hero_malik"
-        local prevHP,prevDMG=0,0
+        local prevHP,prevDMG,prevHeal,prevCut=0,0,0,-1
+        local fifth,cure5
+        local power=({hero_gerald=.09,hero_rhodes=.11,hero_connor=.08,hero_malik=.10,hero_oni=.07,hero_ignus=.08,hero_princess=.10})[name] or 0
         local cap=({hero_bolin={90,55},hero_illiana={67,43},hero_zefira={74,40},hero_myriath={69,47},hero_osnir={52,45},hero_ashbite={65,42},hero_drakkan={55,49},hero_faustus={59,36},hero_gerald={82,31},hero_rhodes={70,34},hero_malik={80,45},hero_connor={54,51},hero_oni={52,56},hero_ignus={59,45},hero_princess={64,42}})[name] or {56,35}
         for rank=0,10 do
             v.rank=rank V.tick(R,st)
             local target=math.floor(hp*(1+(wall and .45 or 0)+cap[1]/100)+.50000001)
-            if rank>5 then
-                local extra=rank-5
-                target=math.floor(hp*(1+(wall and .45 or 0)+cap[1]/100+extra*.06+(extra>=4 and .24 or 0)+(extra==5 and .18 or 0))+.50000001)
-            end
+            if rank>5 then target=math.ceil(fifth*1.56) end
             local actual=e.health.hp_max
             if rank>0 then
                 assert(actual>=prevHP+math.floor(hp*.05),path.." weak health rank")
@@ -108,7 +108,7 @@ local function friendly(path,name,level,hp,role,spec)
             end
             local damage=e.unit.damage_factor
             assert(actual<=target and (rank~=5 or actual==target) and actual>prevHP and damage>prevDMG,path)
-            if rank==5 then assert(math.abs(damage-(1+cap[2]/100)*(wall and .75 or 1))<.00001,path) end
+            if rank==5 then assert(math.abs(damage-(1+cap[2]/100)*(1+power))<.00001,path) end
             if wall then assert(e.health.dead_lifetime==14-rank,path) end
             e.health.hp=1
             M.start(R)
@@ -117,6 +117,14 @@ local function friendly(path,name,level,hp,role,spec)
             advance(st,5)
             local rested=M.rate(e)
             assert(normal>=r and rested>=normal and e.health.hp<=actual,path)
+            assert(normal>=prevHeal and v.castCut>prevCut and v.castCut<=.36,path.." healing or cast regression")
+            if rank==5 then fifth,cure5=actual,normal end
+            if rank==10 then
+                assert(actual>=fifth*1.44 and normal>cure5,path.." final reserve")
+                if wall then assert(normal>=7 and rested>=30) end
+            end
+            if spec and spec.speed and A.profile(e).reach then assert(e.motion.max_speed<=spec.speed) end
+            prevHeal,prevCut=normal,v.castCut
             add("Герой",path,level,actual,normal,rested,nil,nil,rank,damage,e.health.dead_lifetime,v)
             prevHP,prevDMG=actual,damage
             ranks=ranks+1

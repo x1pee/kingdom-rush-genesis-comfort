@@ -110,9 +110,12 @@ function M.draw(R,bar,gui,g,font,e,ru)
         if R.pack.service.rate(e)>1 then
             lines[#lines+1]=(ru and "Опыт за урон ×" or "Damage XP ×")..num(R.pack.service.rate(e),ru,2)
         end
+        if v.castCut and v.castCut>0 then
+            lines[#lines+1]=(ru and "Время применения −" or "Cast time −")..pct(v.castCut,ru)
+        end
         if rank>=6 then
             lines[#lines+1]=(ru and "Лечение приёма ×" or "Situational healing ×")..num(v.signature,ru,2)
-                ..(rank>=7 and ((ru and "   Ход +" or "   Move +")..pct(v.move,ru)) or "")
+                ..(v.move and v.move>0 and ((ru and "   Ход +" or "   Move +")..pct(v.move,ru)) or "")
         end
     end
     if d.cd then

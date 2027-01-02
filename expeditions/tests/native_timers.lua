@@ -60,6 +60,53 @@ for _,kind in ipairs({"ranger","catapult","archers","sniper","tree"}) do
         n=n+1
     end
 end
+-- The installed archer script passes this slot's release time into its
+-- target prediction before entering the shot loop.
+do
+    for rank=1,3 do
+        local tower={id=1,template_name="tower_archers_lvl4",tower={level=4,type="archers",blocked=false},
+            powers={skill_a={level=rank},skill_b={level=0},skill_c={level=0},ultimate={level=0}},
+            ui={},attacks=list(),timed_attacks=list(),render={sprites=list().list},pos={x=2,y=3},
+            shooters_sids={},shooters_conts={{}},bows_sids={},front_shooters_sids={},long_idle_pos={}}
+        local a=tower.attacks.list[2]
+        a.disabled,a.cooldown,a.ts,a.shoot_time=false,15,-55,.6
+        cadence.apply(tower)
+        tempo.tower(tower,1)
+        fake.find_foremost_enemy=function(_,_,_,_,wind) coroutine.yield(wind) end
+        local co=coroutine.create(scripts.tower_archers.update)
+        debug.sethook(co,function() error("no archer yield") end,"",100000)
+        local ok,delay=coroutine.resume(co,tower,{tick_ts=1,wave_group_number=1,entities={tower}})
+        debug.sethook(co)
+        fake.find_foremost_enemy=nil
+        assert(ok,tostring(delay))
+        assert(type(delay)=="number" and math.abs(delay-.6*(.95-.05*rank))<1e-6,tostring(delay))
+    end
+    print("Native archer skill prediction, 3 ranks OK")
+end
+-- Native shield branch up to the exact wait read by the gameplay script.
+do
+    local h={template_name="hero_malik",health={hp=46,hp_max=821},hero={skills={
+        skill_a={level=1},skill_b={},skill_c={},ultimate={},talent_1={disabled=true},talent_2={disabled=true}}},
+        health_bar={},unit={},soldier={target_id=2},motion={arrived=true},nav_rally={},
+        timed_attacks=list(),melee={attacks={{damage_flags=0}}}}
+    local a=h.timed_attacks.list[1]
+    a.cast_time,a.animation,a.disabled=.8,"buff",false
+    local st={entities={h,{health={hp=200}}},tick_ts=1,wave_group_number=1}
+    fake.hero_level_up=function() st.tick_ts=1.1 return false end
+    fake.y_hero_wait=function(store,owner,duration)
+        assert(owner==h and store==st)
+        coroutine.yield(duration)
+    end
+    local co=coroutine.create(scripts.hero_malik.update)
+    tempo.hero(h,{castCut=.32},1)
+    debug.sethook(co,function() error("shield cast did not yield") end,"",100000)
+    local ok,delay=coroutine.resume(co,h,st)
+    debug.sethook(co)
+    assert(ok,tostring(delay))
+    assert(type(delay)=="number" and math.abs(delay-.544)<.00001,"shield delay "..tostring(delay))
+    fake.hero_level_up=nil fake.y_hero_wait=nil
+    print("Malik native shield wait",delay)
+end
 -- Run Gerald's own death branch through the 40% restoration or ordinary death.
 -- Set the clock after the engine has initialized the spawn attack timers.
 do

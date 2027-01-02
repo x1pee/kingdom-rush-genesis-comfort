@@ -29,21 +29,36 @@ local pace={
     swift={.24,.39,.61,.79,1}, guard={.34,.49,.65,.82,1},
     caster={.21,.36,.63,.79,1},late={.14,.28,.44,.69,1},
 }
+-- Final growth relative to rank V. Separate reserve, regeneration and
+-- casting curves keep a marksman distinct from a front-line tank.
+local mastery={
+    bolin   ={.45,.64,.36}, illiana={.46,.65,.27}, zefira={.48,.76,.30},
+    myriath ={.47,.72,.28}, osnir={.46,.68,.26}, ashbite={.49,.78,.26},
+    drakkan ={.47,.71,.25}, faustus={.46,.77,.30},
+    gerald  ={.51,.94,.28}, rhodes={.54,.96,.29}, malik={.55,1.08,.32},
+    connor  ={.49,.78,.28}, oni={.48,.80,.30}, ignus={.49,.84,.27},
+    princess={.50,.90,.30},
+}
+local reserveSteps={.16,.33,.52,.74,1}
+local meleePower={gerald=.09,rhodes=.11,connor=.08,malik=.10,oni=.07,ignus=.08,princess=.10}
 local function values(e,v)
     local name=(e.template_name or ""):gsub("^hero_","")
     local k=kits[name] or fallback
+    local curve=mastery[name] or {.47,.72,.25}
     local rank=min(5,v.rank)
+    v.castCut=curve[3]*v.rank/10
     local growth=pace[k[8]][rank] or 0
     local reserve=(k[8]=="guard" and pace.guard or k[8]=="swift" and pace.swift or pace.caster)[rank] or 0
     local speed=(k[8]=="swift" and pace.swift or k[8]=="caster" and pace.caster or pace.late)[rank] or 0
     local casting=({.12,.28,.56,.72,1})[rank] or 0
     local reach=({.24,.34,.50,.83,1})[rank] or 0
     v.hpPct=(name=="malik" and .45 or 0)+k[1]*reserve/100
-    v.dmg=(.80+(.20+k[2]/100)*growth)*(name=="malik" and .75 or 1)
+    v.dmg=.80+(.20+k[2]/100)*growth
+    if meleePower[name] then v.dmg=v.dmg*(1+meleePower[name]*(.5+.5*growth)) end
     v.haste=k[3]*speed/100
-    v.sustain=k[4]*growth/100
+    v.sustain=(k[4]/100+(name=="malik" and .22 or 0))*growth
     v.reach=k[5]*reach/100
-    v.hasteSkill=k[6]*casting/100
+    v.hasteSkill=(name=="bolin" and 7 or k[6])*casting/100
     v.castRange=k[7]*casting/100
     v.move,v.signature=0,1
     local extra=v.rank-5
@@ -52,13 +67,16 @@ local function values(e,v)
         -- VIII: basic tempo. IX: endurance. X: capstone for the entire kit.
         local top=extra==5
         v.hasteSkill=min(.44,v.hasteSkill+.06+(top and .07 or 0))
+        if name=="bolin" then v.hasteSkill=.07+.01*extra end
         v.signature=1.30+(extra>=4 and .20 or 0)+(top and .30 or 0)
-        v.move=(extra>=2 and (k[5]==0 and .17 or .12) or 0)+(top and .11 or 0)
+        -- No veterancy speed on ranged units. Melee stays inside a 5% band.
+        v.move=meleePower[name] and (name=="malik" and .02 or .05)*extra/5 or 0
         v.reach=v.reach+(extra>=2 and k[5]>0 and .08 or 0)
         v.castRange=v.castRange+(extra>=2 and .09 or 0)
         v.haste=v.haste+(extra>=3 and .16 or 0)+(top and .16 or 0)
-        v.sustain=v.sustain+(extra>=4 and .34 or 0)+(top and .32 or 0)
-        v.hpPct=v.hpPct+extra*.06+(extra>=4 and .24 or 0)+(top and .18 or 0)
+        if name=="bolin" then v.haste=v.haste+.025*extra end
+        v.sustain=v.sustain+curve[2]*reserveSteps[extra]
+        v.hpPct=(1+v.hpPct)*(1+curve[1]*reserveSteps[extra])-1
         v.dmg=v.dmg*(1+.055*extra+(top and .27 or 0))
     end
 end
@@ -280,19 +298,36 @@ local function attributes(R,e,v)
     if v.last~=v.rank or not v.dmg then values(e,v) end
     local factor=v.dmg
     local f=front[e.template_name]
-    if (f or v.move>0) and e.motion and not (R.steps and R.steps[e]) then
-        v.fields=v.fields or setmetatable({},{__mode="k"})
-        local r=v.fields[e.motion]
-        local current=e.motion.max_speed
-        -- While another effect owns the speed (slow, dash, etc.) leave it alone.
-        if not f or current==f[1] or (r and r.max_speed and current==r.max_speed.out) then
-            field(v,e.motion,"max_speed",(f and f[2]/f[1] or 1)*(1+v.move))
+    -- Movement is an absolute speed, never an evolving multiplier. A tiny
+    -- native write to a modified value used to rebase the bonus every frame.
+    local m=e.motion
+    if m and type(m.max_speed)=="number" and m.max_speed>0 then
+        local stats=package.loaded["data.balance.balance"]
+        local spec=stats and stats.heroes and stats.heroes[e.template_name]
+        local native=f and f[1] or spec and tonumber(spec.speed)
+        if not native then
+            v.startSpeed=v.startSpeed or m.max_speed
+            native=v.startSpeed
+        end
+        if native then
+            local base=f and f[2] or (e.template_name=="hero_bolin" and 52 or native)
+            local target=base*(1+v.move)
+            local step=R.steps and R.steps[e]
+            if step and step.accelerated then
+                -- Keep a bounded, short sidestep. External slows still win.
+                if m.max_speed>target*1.17 then m.max_speed=target end
+            elseif m.max_speed>target or math.abs(m.max_speed-native)<.0001
+                or v.walk and math.abs(m.max_speed-v.walk)<.0001 then
+                m.max_speed=target
+            end
+            v.walk=target
         end
     end
     if v.last~=v.rank or v.level~=e.hero.level or (R.battle.tick_ts>=(v.refresh or 0)) then
         attacks(e,v)
         v.refresh=R.battle.tick_ts+.35
     end
+    if R.pack.tempo then R.pack.tempo.hero(e,v,R.battle.tick_ts) end
     if wall then
         local seconds=14-v.rank
         h.dead_lifetime=min(tonumber(h.dead_lifetime) or seconds,seconds)
@@ -498,6 +533,7 @@ function M.tick(R,st)
     if not R.observer or R.failed.damage then M.damage(R,st) end
     for _,e in pairs(st.entities) do
         if R.meter then R.pack.meter.watch(R,st,e) end
+        if R.pack.tempo and type(e.tower)=="table" and type(e.powers)=="table" then R.pack.tempo.tower(e,st.tick_ts) end
         if hero(R,e) and e.health and e.id then
             local v=roster(R,e)
             if v.dead and not e.health.dead then
@@ -518,8 +554,8 @@ function M.tick(R,st)
             end
             v.dead=e.health.dead
             if st.tick_ts>=v.report then
-                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d maxhp=%d healed=%d peak=%.1f deaths=%d finishXP=%d defenseXP=%d meleeXP=%d",
-                    v.rank,v.xp,v.kills,v.done,v.taken,e.health.hp_max,v.healed or 0,v.peak or 0,v.deaths or 0,v.finish or 0,v.defense or 0,v.training or 0))
+                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d maxhp=%d healed=%d peak=%.1f deaths=%d finishXP=%d defenseXP=%d meleeXP=%d walk=%.1f castCut=%.2f",
+                    v.rank,v.xp,v.kills,v.done,v.taken,e.health.hp_max,v.healed or 0,v.peak or 0,v.deaths or 0,v.finish or 0,v.defense or 0,v.training or 0,v.walk or 0,v.castCut or 0))
                 v.report=st.tick_ts+15
             end
         end

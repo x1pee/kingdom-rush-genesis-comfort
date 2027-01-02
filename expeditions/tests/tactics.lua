@@ -65,7 +65,9 @@ for id,def in pairs(stats.heroes) do
    a.melee.attacks[1].ts=s.tick_ts
    step(.11) assert(not a.nav_rally.new,id.." cancelled hit")
    step(.29)
-   if id=="hero_connor" then
+   if id=="hero_malik" then
+    assert(not a.nav_rally.new,"Malik walked away before impact")
+   elseif id=="hero_connor" then
     assert(not a.nav_rally.new,"Connor broke his first contact")
     a.dodge={counter_attack_pending=true}
     step(1.3) a.melee.attacks[1].ts=s.tick_ts
@@ -243,7 +245,7 @@ a.health.hp=55 a.regen.last_hit_ts=.02
 step(.1)
 a.health.hp=54 a.regen.last_hit_ts=.2
 step(.1) step(4.95)
-check("five full seconds after hit",M.rate(a)==.3)
+check("five full seconds after hit",M.rate(a)==2.6)
 
 -- If the escape cell closes during a hammer approach, abort in place.
 a,f=hammer()
@@ -541,7 +543,7 @@ do
     step(.12)
     local x=walk[name]
     local V=R.roster[h]
-    assert(V.xp==0 and math.abs(h.motion.max_speed-(x and x[1] or stats.heroes[name].speed))<.001,name.." march")
+    assert(V.xp==0 and math.abs(h.motion.max_speed-(x and x[1] or name=="hero_bolin" and 52 or stats.heroes[name].speed))<.001,name.." march")
     for i=1,100 do apply(h,u,1) end
     assert(V.xp==(x and x[2] or 100) and V.done==100 and V.kills==0,name.." XP rounding")
     apply(u,h,25)
@@ -564,11 +566,11 @@ for name in pairs(AI.profiles) do
  a.health.hp=math.floor(a.health.hp_max*.45)
  a.soldier.target_id=2
  local cap=({hero_bolin={90,55},hero_illiana={67,43},hero_zefira={74,40},hero_myriath={69,47},hero_osnir={52,45},hero_ashbite={65,42},hero_drakkan={55,49},hero_faustus={59,36},hero_gerald={82,31},hero_rhodes={70,34},hero_malik={80,45},hero_connor={54,51},hero_oni={52,56},hero_ignus={59,45},hero_princess={64,42}})[name]
- local weight=name=="hero_malik" and .75 or 1
+ local weight=({hero_gerald=.09,hero_rhodes=.11,hero_connor=.08,hero_malik=.10,hero_oni=.07,hero_ignus=.08,hero_princess=.10})[name] or 0
  local base=M.rate(a)
  step(.1)
  if name=="hero_malik" then base=M.rate(a) end
- check(math.abs(a.unit.damage_factor-1.2*weight)<.00001,"rookie damage")
+ check(math.abs(a.unit.damage_factor-1.2*(1+.5*weight))<.00001,"rookie damage")
  apply(a,f,15) apply(f,a,8)
  local second=enemy(name=="hero_drakkan" and 546 or 608) second.id=3
  s.entities[3]=second
@@ -582,7 +584,7 @@ for name in pairs(AI.profiles) do
  local hp=a.health.hp_max
  for i=1,12 do apply(a,f,330) end
  step(.18)
- check(R.roster[a].rank==5 and a.health.hp_max>hp and math.abs(a.unit.damage_factor-1.5*(1+cap[2]/100)*weight)<.00001,"rank progression")
+ check(R.roster[a].rank==5 and a.health.hp_max>hp and math.abs(a.unit.damage_factor-1.5*(1+cap[2]/100)*(1+weight))<.00001,"rank progression")
  local full=a.health.hp_max
  step(.25) check(a.health.hp_max==full,"no stacking")
  a.health.dead=true step(.11) a.health.dead=false step(.11)
@@ -643,11 +645,11 @@ check(sword.ts==sprite.ts,"multi-hit protected")
 a,f=stage_pair("hero_gerald",489)
 a.motion.max_speed=60 a.soldier.target_id=2
 step(.11) a.melee.attacks[1].ts=s.tick_ts step(.11) step(.3)
-check(math.abs(a.motion.max_speed-73.2)<.01,"accelerate retreat")
+check(math.abs(a.motion.max_speed-67.2)<.01,"accelerate retreat")
 arrive(a) step(.19)
 check(a.motion.max_speed==60,"restore on arrival")
 step(1)
-check(a.nav_rally.new and math.abs(a.motion.max_speed-79.2)<.01,"faster reversal")
+check(a.nav_rally.new and math.abs(a.motion.max_speed-69.6)<.01,"faster reversal")
 AI.manual(a,false)
 check(a.motion.max_speed==60,"manual cancels burst")
 a,f=stage_pair("hero_bolin",505) a.motion.max_speed=60
@@ -676,7 +678,7 @@ local expected={
     hero_ignus=9.5,
     hero_gerald=14.7,
     hero_rhodes=17.3,
-    hero_malik=0.7,
+    hero_malik=11.4,
 }
 for name,rate in pairs(expected) do
  s=battle()
@@ -697,10 +699,10 @@ do
  step(.1)
  local v=R.roster[tank]
  assert(tank.health.hp==145 and tank.health.hp_max==290 and tank.health.dead_lifetime==14)
- assert(math.abs(tank.unit.damage_factor-.60)<.00001 and M.rate(tank)==.3)
+ assert(math.abs(tank.unit.damage_factor-.84)<.00001 and M.rate(tank)==2.6)
  v.rank=5 step(.1)
  assert(tank.health.hp_max==450 and tank.health.dead_lifetime==9)
- assert(math.abs(tank.unit.damage_factor-1.0875)<.00001)
+ assert(math.abs(tank.unit.damage_factor-1.595)<.00001)
  tank.hero.level=10 tank.health.hp_max=470 tank.health.hp=470
  step(.1) step(.1)
  assert(tank.health.hp_max==1058 and tank.health.hp==1058,"native level reset")
@@ -708,7 +710,7 @@ do
  tank.health.dead=false tank.health.hp=470 tank.health.hp_max=470
  tank.health.dead_lifetime=30 tank.unit.damage_factor=1 step(.1) step(.1)
  assert(v.deaths==1 and (v.healed or 0)==0,"a reserve or revive is not regeneration")
- assert(tank.health.hp_max==1058 and tank.health.dead_lifetime==9 and math.abs(tank.unit.damage_factor-1.0875)<.00001)
+ assert(tank.health.hp_max==1058 and tank.health.dead_lifetime==9 and math.abs(tank.unit.damage_factor-1.595)<.00001)
  tank.health.dead_lifetime=6 step(.1)
  assert(tank.health.dead_lifetime==6,"faster native revive")
  local fighter,enemy=stage_pair("hero_connor",491)
@@ -741,7 +743,8 @@ do
  arrive(wall) enemy.pos.x=573
  step(.31) assert(not wall.nav_rally.new,"disengage before returning")
  step(2.2)
- assert(wall.health.hp/wall.health.hp_max<.27 and wall.nav_rally.new,"wall stuck recovering")
+ assert(wall.health.hp/wall.health.hp_max<.27 and not wall.nav_rally.new,"wall returned at critical HP")
+ step(10) assert(wall.health.hp/wall.health.hp_max>.35 and wall.nav_rally.new,"wall stuck recovering")
 end
 -- A replacement entity for a fallen hero keeps the battle career once.
 a,f=stage_pair("hero_gerald",489)
@@ -754,7 +757,7 @@ local revived=actor("hero_gerald")
 revived.unit.damage_factor=1
 s.entities[1]=revived
 step(.12)
-check(R.roster[revived].rank==1 and math.abs(revived.unit.damage_factor-.9734)<.00001,"replacement entity lost veteran rank")
+check(R.roster[revived].rank==1 and math.abs(revived.unit.damage_factor-.9734*1.0603)<.00001,"replacement entity lost veteran rank")
 local clone=actor("hero_gerald")
 clone.id=3 clone.is_clone=true clone.unit.damage_factor=1
 s.entities[3]=clone step(.1)
@@ -949,7 +952,9 @@ local measurements={}
 for id in pairs(AI.profiles) do
  local n,h,k=duel(id,true)
  local base,hit=duel(id,false)
- if id=="hero_connor" then
+ if id=="hero_malik" then
+    assert(n>=base and h<hit and k<=24,"free Malik duel lost damage or evasion")
+ elseif id=="hero_connor" then
     assert(n>=base and h<=hit and k==0,"Connor must maintain DPS in a safe duel")
  else
     assert(n>0 and h<=hit and k>0 and k<=40,id.." movement model")
@@ -1104,6 +1109,6 @@ do
  R.pack.panel.draw(R,bar,{selected_entity=dalia},graphics,font,dalia,true)
  assert(reserveX and regenX and regenX>reserveX+18,"HP bonus collides with regeneration")
  v.rank=5 step(.1)
- assert(v.bonus==147 and dalia.health.hp_max==377 and math.abs(v.dmg-1.42)<.0001 and math.abs(v.haste-.27)<.0001)
+ assert(v.bonus==147 and dalia.health.hp_max==377 and math.abs(v.dmg-1.562)<.0001 and math.abs(v.haste-.27)<.0001)
  print("Battle damage, attribution, active DPS, Tab, upgrades, overkill, top five, selection and reset OK")
 end

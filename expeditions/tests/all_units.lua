@@ -42,7 +42,7 @@ do
                 atFive={hp=read.bonus,cd=basic.cooldown,skill=v.hasteSkill}
             elseif wave==15 then
                 assert(read.bonus>atFive.hp and v.hasteSkill>atFive.skill and v.signature>1.5,name)
-                assert(basic.cooldown<atFive.cd and h.motion.max_speed>spec.speed*1.10,name.." capstone")
+                assert(basic.cooldown<atFive.cd and h.motion.max_speed<=v.walk*1.16+.001 and (not AI.profiles[name].reach or v.walk<=spec.speed),name.." capstone")
                 assert(select(1,R.pack.service.progress(R,h))==10)
             end
             if range then assert(read.range>range and read.range==basic.max_range,name.." reach") end

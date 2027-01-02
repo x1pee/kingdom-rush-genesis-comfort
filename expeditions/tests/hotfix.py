@@ -62,7 +62,7 @@ local mod=(function()
 checks = r"""
 end)()
 local R=mod.expedition
-assert(R.version=="0.9.6" and not R.frontier and not R.mission)
+assert(R.version=="0.9.7" and not R.frontier and not R.mission)
 local M=R.pack.recovery
 mod:init()
 mod:init()
@@ -125,7 +125,7 @@ for id,b in pairs(stats.heroes) do
   end
  end
 end
-assert(total==15 and low==.2 and high==5.1)
+assert(total==15 and low==.4 and high==5.1)
 s=battle()
 local b=unit("hero_bolin",190)
 local boss=unit("test_boss",10000)
@@ -257,10 +257,11 @@ exact,fail=false,true video()
 assert(width==3440 and x==0 and flags.borderless and flags.vsync)
 return "OK - 15 heroes x 2 levels, combat/idle/movement, pause, fractional HP, cap, death, restart, allies, HUD and borderless startup"
 """
-checks = checks.replace('local total=0', "do\n" + (root / "tests/cadence.lua").read_text("utf8") + "\nend\ndo\n" + (root / "tests/tactics.lua").read_text("utf8") + "\n" + (root / "tests/all_units.lua").read_text("utf8") + "\nend\ns=battle()\nlocal total=0")
+checks = checks.replace('local total=0', "do\n" + (root / "tests/cadence.lua").read_text("utf8") + "\nend\ndo\n" + (root / "tests/tactics.lua").read_text("utf8") + "\n" + (root / "tests/tempo.lua").read_text("utf8") + "\n" + (root / "tests/all_units.lua").read_text("utf8") + "\nend\ns=battle()\nlocal total=0")
 print(run(game, setup + build + checks, [("balance", "kr6/data/balance/balance.lua"),("locale","all/i18n.lua"),("russian","_assets/kr6-desktop/strings/ru.lua"),("english","_assets/kr6-desktop/strings/en.lua"),("tower_menus","kr6/data/tower_menus_data.lua")]))
 
 # Isolate the installed tower routines from the HUD test fixtures.
-native_checks = ("FPS=30\nlocal cadence=(function()\n" + (root / "cadence.lua").read_text("utf8")
+native_checks = ("FPS=30\nlocal tempo=(function()\n"+(root / "tempo.lua").read_text("utf8")
+                 + "\nend)()\nlocal cadence=(function()\n" + (root / "cadence.lua").read_text("utf8")
                  + "\nend)()\n" + (root / "tests/native_timers.lua").read_text("utf8"))
 print(run(game, native_checks, [("balance", "kr6/data/balance/balance.lua"), ("native", "kr6/scripts_game.lua")]))

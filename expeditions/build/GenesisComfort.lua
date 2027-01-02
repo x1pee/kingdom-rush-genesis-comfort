@@ -1525,7 +1525,7 @@ local function set_borderless_video()
     end
 end
 
-local R={pack={},failed={},version="0.9.6"}
+local R={pack={},failed={},version="0.9.7"}
 -- Existing standalone shortcuts have separate identities. The main campaign
 -- never mounts their road layouts, artwork, or alternate mission schedules.
 local scene=love.filesystem.isFile("Expeditions.txt") and love.filesystem.read("Expeditions.txt") or ""
@@ -3279,21 +3279,36 @@ local pace={
     swift={.24,.39,.61,.79,1}, guard={.34,.49,.65,.82,1},
     caster={.21,.36,.63,.79,1},late={.14,.28,.44,.69,1},
 }
+-- Final growth relative to rank V. Separate reserve, regeneration and
+-- casting curves keep a marksman distinct from a front-line tank.
+local mastery={
+    bolin   ={.45,.64,.36}, illiana={.46,.65,.27}, zefira={.48,.76,.30},
+    myriath ={.47,.72,.28}, osnir={.46,.68,.26}, ashbite={.49,.78,.26},
+    drakkan ={.47,.71,.25}, faustus={.46,.77,.30},
+    gerald  ={.51,.94,.28}, rhodes={.54,.96,.29}, malik={.55,1.08,.32},
+    connor  ={.49,.78,.28}, oni={.48,.80,.30}, ignus={.49,.84,.27},
+    princess={.50,.90,.30},
+}
+local reserveSteps={.16,.33,.52,.74,1}
+local meleePower={gerald=.09,rhodes=.11,connor=.08,malik=.10,oni=.07,ignus=.08,princess=.10}
 local function values(e,v)
     local name=(e.template_name or ""):gsub("^hero_","")
     local k=kits[name] or fallback
+    local curve=mastery[name] or {.47,.72,.25}
     local rank=min(5,v.rank)
+    v.castCut=curve[3]*v.rank/10
     local growth=pace[k[8]][rank] or 0
     local reserve=(k[8]=="guard" and pace.guard or k[8]=="swift" and pace.swift or pace.caster)[rank] or 0
     local speed=(k[8]=="swift" and pace.swift or k[8]=="caster" and pace.caster or pace.late)[rank] or 0
     local casting=({.12,.28,.56,.72,1})[rank] or 0
     local reach=({.24,.34,.50,.83,1})[rank] or 0
     v.hpPct=(name=="malik" and .45 or 0)+k[1]*reserve/100
-    v.dmg=(.80+(.20+k[2]/100)*growth)*(name=="malik" and .75 or 1)
+    v.dmg=.80+(.20+k[2]/100)*growth
+    if meleePower[name] then v.dmg=v.dmg*(1+meleePower[name]*(.5+.5*growth)) end
     v.haste=k[3]*speed/100
-    v.sustain=k[4]*growth/100
+    v.sustain=(k[4]/100+(name=="malik" and .22 or 0))*growth
     v.reach=k[5]*reach/100
-    v.hasteSkill=k[6]*casting/100
+    v.hasteSkill=(name=="bolin" and 7 or k[6])*casting/100
     v.castRange=k[7]*casting/100
     v.move,v.signature=0,1
     local extra=v.rank-5
@@ -3302,13 +3317,16 @@ local function values(e,v)
         -- VIII: basic tempo. IX: endurance. X: capstone for the entire kit.
         local top=extra==5
         v.hasteSkill=min(.44,v.hasteSkill+.06+(top and .07 or 0))
+        if name=="bolin" then v.hasteSkill=.07+.01*extra end
         v.signature=1.30+(extra>=4 and .20 or 0)+(top and .30 or 0)
-        v.move=(extra>=2 and (k[5]==0 and .17 or .12) or 0)+(top and .11 or 0)
+        -- No veterancy speed on ranged units. Melee stays inside a 5% band.
+        v.move=meleePower[name] and (name=="malik" and .02 or .05)*extra/5 or 0
         v.reach=v.reach+(extra>=2 and k[5]>0 and .08 or 0)
         v.castRange=v.castRange+(extra>=2 and .09 or 0)
         v.haste=v.haste+(extra>=3 and .16 or 0)+(top and .16 or 0)
-        v.sustain=v.sustain+(extra>=4 and .34 or 0)+(top and .32 or 0)
-        v.hpPct=v.hpPct+extra*.06+(extra>=4 and .24 or 0)+(top and .18 or 0)
+        if name=="bolin" then v.haste=v.haste+.025*extra end
+        v.sustain=v.sustain+curve[2]*reserveSteps[extra]
+        v.hpPct=(1+v.hpPct)*(1+curve[1]*reserveSteps[extra])-1
         v.dmg=v.dmg*(1+.055*extra+(top and .27 or 0))
     end
 end
@@ -3530,19 +3548,36 @@ local function attributes(R,e,v)
     if v.last~=v.rank or not v.dmg then values(e,v) end
     local factor=v.dmg
     local f=front[e.template_name]
-    if (f or v.move>0) and e.motion and not (R.steps and R.steps[e]) then
-        v.fields=v.fields or setmetatable({},{__mode="k"})
-        local r=v.fields[e.motion]
-        local current=e.motion.max_speed
-        -- While another effect owns the speed (slow, dash, etc.) leave it alone.
-        if not f or current==f[1] or (r and r.max_speed and current==r.max_speed.out) then
-            field(v,e.motion,"max_speed",(f and f[2]/f[1] or 1)*(1+v.move))
+    -- Movement is an absolute speed, never an evolving multiplier. A tiny
+    -- native write to a modified value used to rebase the bonus every frame.
+    local m=e.motion
+    if m and type(m.max_speed)=="number" and m.max_speed>0 then
+        local stats=package.loaded["data.balance.balance"]
+        local spec=stats and stats.heroes and stats.heroes[e.template_name]
+        local native=f and f[1] or spec and tonumber(spec.speed)
+        if not native then
+            v.startSpeed=v.startSpeed or m.max_speed
+            native=v.startSpeed
+        end
+        if native then
+            local base=f and f[2] or (e.template_name=="hero_bolin" and 52 or native)
+            local target=base*(1+v.move)
+            local step=R.steps and R.steps[e]
+            if step and step.accelerated then
+                -- Keep a bounded, short sidestep. External slows still win.
+                if m.max_speed>target*1.17 then m.max_speed=target end
+            elseif m.max_speed>target or math.abs(m.max_speed-native)<.0001
+                or v.walk and math.abs(m.max_speed-v.walk)<.0001 then
+                m.max_speed=target
+            end
+            v.walk=target
         end
     end
     if v.last~=v.rank or v.level~=e.hero.level or (R.battle.tick_ts>=(v.refresh or 0)) then
         attacks(e,v)
         v.refresh=R.battle.tick_ts+.35
     end
+    if R.pack.tempo then R.pack.tempo.hero(e,v,R.battle.tick_ts) end
     if wall then
         local seconds=14-v.rank
         h.dead_lifetime=min(tonumber(h.dead_lifetime) or seconds,seconds)
@@ -3748,6 +3783,7 @@ function M.tick(R,st)
     if not R.observer or R.failed.damage then M.damage(R,st) end
     for _,e in pairs(st.entities) do
         if R.meter then R.pack.meter.watch(R,st,e) end
+        if R.pack.tempo and type(e.tower)=="table" and type(e.powers)=="table" then R.pack.tempo.tower(e,st.tick_ts) end
         if hero(R,e) and e.health and e.id then
             local v=roster(R,e)
             if v.dead and not e.health.dead then
@@ -3768,8 +3804,8 @@ function M.tick(R,st)
             end
             v.dead=e.health.dead
             if st.tick_ts>=v.report then
-                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d maxhp=%d healed=%d peak=%.1f deaths=%d finishXP=%d defenseXP=%d meleeXP=%d",
-                    v.rank,v.xp,v.kills,v.done,v.taken,e.health.hp_max,v.healed or 0,v.peak or 0,v.deaths or 0,v.finish or 0,v.defense or 0,v.training or 0))
+                R.pack.trace.event(R,e,"totals",nil,string.format("rank=%d xp=%d kills=%d dealt=%d taken=%d maxhp=%d healed=%d peak=%.1f deaths=%d finishXP=%d defenseXP=%d meleeXP=%d walk=%.1f castCut=%.2f",
+                    v.rank,v.xp,v.kills,v.done,v.taken,e.health.hp_max,v.healed or 0,v.peak or 0,v.deaths or 0,v.finish or 0,v.defense or 0,v.training or 0,v.walk or 0,v.castCut or 0))
                 v.report=st.tick_ts+15
             end
         end
@@ -3784,6 +3820,140 @@ function M.progress(R,e)
     local cost,gate=limits(R,v.rank+1,e,v)
     local frac=max(0,(v.xp-base)/max(1,cost-base))
     return v.rank,min(frac,.90),gate,cost
+end
+return M
+
+end)()
+
+R.pack.tempo=(function()
+-- Per-entity cast timing. Values are seconds removed from the original
+-- windup, never from a previous frame. Do not edit the cooldown or its stamp.
+local M={}
+local min,max=math.min,math.max
+local records=setmetatable({},{__mode="k"})
+local sprites=setmetatable({},{__mode="k"})
+-- Positive indices belong to attacks.list, negative to timed_attacks.list.
+-- Only verified secondary attack slots. Some skills are passive, supplied by
+-- independent soldiers or replace a projectile with no separate preparation.
+M.towers={
+    archers={[2]="a",[-2]="c"},ranger={[2]="a",[3]="b",[4]="c"},
+    catapult={[2]="a",[-1]="c"},wizard={[2]="a",[3]="b",[4]="c"},
+    forger={[-1]="a",[-2]="b",[-3]="c"},light_priestess={[-1]="a",[-2]="b",[-3]="c"},
+    crossbows={[-1]="a",[-3]="c"},culverine={[-1]="a",[-2]="c"},
+    alchemist={[-1]="a"},tree={[-1]="a",[-2]="b",[-3]="c"},sniper={[2]="b"}
+}
+local reductions={.10,.15,.20}
+local times={"hit_time","cast_time","shoot_time","throw_time","decal_cast_time","casing_spawn_time","sound_time"}
+local function tune(a,cut)
+    if cut<=0 and not records[a] then return end
+    local saved=records[a]
+    if not saved then saved={} records[a]=saved end
+    if saved.cut==cut and not a.changed then return end
+    saved.cut=cut
+    for _,key in ipairs(times) do
+        local x=a[key]
+        if type(x)=="number" and x>0 and x<=4 then
+            local r=saved[key]
+            if not r or math.abs(x-r.out)>1e-6 then r={base=x} saved[key]=r end
+            r.out=max(min(r.base,1/30),r.base*(1-cut))
+            a[key]=r.out
+        end
+    end
+    -- Copy event arrays before editing. A second tower may share its template.
+    for _,key in ipairs({"shoot_times","hit_times"}) do
+        local xs=a[key]
+        if type(xs)=="table" and #xs>0 then
+            local r=saved[key]
+            if not r or xs~=r.out then r={base=xs} saved[key]=r end
+            local seq={}
+            for i,t in ipairs(r.base) do seq[i]=type(t)=="number" and t*(1-cut) or t end
+            r.out=seq a[key]=seq
+        end
+    end
+end
+local function matches(n,tag)
+    return type(tag)=="string" and #tag>0 and tag~="idle" and tag~="run" and tag~="attack" and tag~="shoot"
+        and (n==tag or n:sub(1,#tag+1)==tag.."_")
+end
+local function animation(sp,a)
+    local n=sp.name
+    if type(n)~="string" or type(sp.ts)~="number" or sp.loop or sp.loop_forced then return false end
+    if matches(n,a.animation) or matches(n,a.animation_name) or matches(n,a.animation_in)
+        or matches(n,a.animation_start) or matches(n,a.animation_out) then return true end
+    if type(a.animations)=="table" then
+        for _,name in pairs(a.animations) do if matches(n,name) then return true end end
+    end
+    return false
+end
+local function advance(sp,cut,now)
+    local state=sprites[sp]
+    if not state or state.name~=sp.name or math.abs(sp.ts-state.ts)>.00001 or now<state.last then
+        state={name=sp.name,ts=sp.ts,last=sp.ts,cut=cut}
+        sprites[sp]=state
+    end
+    if now<=state.last or now-sp.ts>4 then return end
+    local dt=now-state.last
+    state.last=now
+    -- Use simulation time only. Once per sprite even if two slots share art.
+    sp.ts=sp.ts-dt*state.cut/(1-state.cut)
+    state.ts=sp.ts
+end
+local function apply(e,a,cut,now,hero)
+    if type(a)~="table" or a.disabled or a.basic_attack or a.revive or a.teleport
+        or a.ultimate or a.is_ultimate or a.animation=="ultimate" or a.animation=="ulti"
+        or a.animation=="ult" or a.animation=="fated_survivor" then return end
+    tune(a,cut)
+    local list=e.render and e.render.sprites
+    if not list or not (a.animation or a.animations or a.animation_name or a.animation_in
+        or a.animation_start or a.animation_out) then return end
+    for _,sp in pairs(list) do
+        if type(sp)=="table" and animation(sp,a) and now>=sp.ts and now-sp.ts<4 then
+            if cut>0 then advance(sp,cut,now) end
+            if hero and now-sp.ts<2.2 then hero.casting=true end
+        end
+    end
+end
+function M.tower(e,now)
+    local kind=e.tower.type or (e.template_name or ""):match("^tower_(.+)_lvl4$")
+    local slots=M.towers[kind]
+    if not slots then return end
+    for i,slot in pairs(slots) do
+        local power=e.powers["skill_"..slot]
+        local level=power and power.level
+        if type(level)=="number" and level>0 then
+            local lane
+            if i>0 then lane=e.attacks else lane=e.timed_attacks end
+            local a=lane and lane.list and lane.list[math.abs(i)]
+            apply(e,a,reductions[min(3,level)] or 0,now)
+        end
+    end
+end
+function M.hero(e,v,now)
+    v.casting=false
+    local cut=v.castCut or 0
+    local timed=e.timed_attacks and e.timed_attacks.list
+    if timed then
+        for i=1,3 do
+            local a=timed[i]
+            if e.template_name=="hero_bolin" and i==1 and a and a.min_targets==1 and a.animation=="mortarskill" then
+                -- Native code checks mortar before rifle. Save it for groups.
+                a.min_targets=2
+            end
+            if not (e.template_name=="hero_gerald" and i==3 or e.template_name=="hero_bolin" and i==3) then
+                apply(e,a,cut,now,v)
+            end
+        end
+    end
+    if e.melee and e.melee.attacks then
+        for i=2,#e.melee.attacks do apply(e,e.melee.attacks[i],cut,now,v) end
+    end
+    if e.ranged and e.ranged.attacks then
+        for i=2,#e.ranged.attacks do apply(e,e.ranged.attacks[i],cut,now,v) end
+    end
+    if e.template_name=="hero_osnir" then
+        apply(e,e.antler_slam,cut,now,v)
+        apply(e,e.stampede,cut,now,v)
+    end
 end
 return M
 
@@ -4036,7 +4206,7 @@ local rates={
     hero_ignus={0.83,0.87,5.6},
     hero_gerald={0.94,0.97,7},
     hero_rhodes={1.15,1.2,7.5},
-    hero_malik={0.11,0.1,2.2},
+    hero_malik={0.90,0.84,4.4},
 }
 local rest={}
 for id,v in pairs(rates) do rest[id]=v[3] end
@@ -4088,8 +4258,13 @@ local function personal(e,v,now)
     local hp=h.hp/h.hp_max
     local skills=e.hero.skills
     local a,b=skill(skills,"skill_a"),skill(skills,"skill_b")
-    -- Separate reserve HP from healing progression.
+    -- Only a portion of rank HP improves passive recovery. A wounded front
+    -- liner still heals under fire, independently of the five-second rest.
     local factor=1+(v.sustain or 0)
+    if not guests[name] then
+        local front=current and current.pack.service and current.pack.service.rate(e)>1
+        factor=factor*(1+(v.rank or 0)*(front and .018 or .009))
+    end
     local extra=0
     if guests[name] then
         if name=="hero_stage_18_denas" then
@@ -4121,7 +4296,8 @@ local function personal(e,v,now)
     elseif name=="hero_rhodes" then
         if block and hp<.7 then extra=h.hp_max*(.009+.003*b) end
     elseif name=="hero_malik" then
-        if group and close then extra=h.hp_max*(.001+.00025*b) end
+        if block and hp<.6 then extra=h.hp_max*(.0016+.00025*a) end
+        if group and close then extra=extra+h.hp_max*(.0014+.00025*b) end
     elseif name=="hero_oni" then
         if close and hp<.55 then extra=.55+.19*b end
     elseif name=="hero_connor" then
@@ -4136,6 +4312,7 @@ local function personal(e,v,now)
         if group or active(v.kill,now,1.5) then extra=1+.28*b end
     end
     -- Do not multiply temporary combat sustain by the separate rest bonus.
+    if name=="hero_connor" then extra=min(extra,h.hp_max*.065/(v.signature or 1)) end
     return factor,extra*(v.signature or 1)
 end
 -- The UI's A slot corresponds to the soldier's B power in Genesis 3.00.018.
@@ -5062,9 +5239,12 @@ function M.draw(R,bar,gui,g,font,e,ru)
         if R.pack.service.rate(e)>1 then
             lines[#lines+1]=(ru and "Опыт за урон ×" or "Damage XP ×")..num(R.pack.service.rate(e),ru,2)
         end
+        if v.castCut and v.castCut>0 then
+            lines[#lines+1]=(ru and "Время применения −" or "Cast time −")..pct(v.castCut,ru)
+        end
         if rank>=6 then
             lines[#lines+1]=(ru and "Лечение приёма ×" or "Situational healing ×")..num(v.signature,ru,2)
-                ..(rank>=7 and ((ru and "   Ход +" or "   Move +")..pct(v.move,ru)) or "")
+                ..(v.move and v.move>0 and ((ru and "   Ход +" or "   Move +")..pct(v.move,ru)) or "")
         end
     end
     if d.cd then
@@ -5307,7 +5487,7 @@ local profiles={
     hero_gerald  ={style="shield", low=.26, resume=.56, step=19},
     hero_rhodes  ={style="guard",  low=.24, resume=.55, step=16},
     hero_connor  ={style="risk",   low=.18, resume=.46, step=26},
-    hero_malik   ={style="cleave", low=.16, resume=.27, step=28},
+    hero_malik   ={style="cleave", low=.21, resume=.42, step=17},
     hero_oni     ={style="duel",   low=.30, resume=.58, step=24},
     hero_ignus   ={style="burn",   low=.35, resume=.64, step=30},
     hero_princess={style="parry",  low=.37, resume=.67, step=25},
@@ -5327,7 +5507,7 @@ local states
 -- change applied during the burst takes precedence.
 local function clear_step(e,s)
     local m=e.motion
-    if m and m.max_speed==s.accelerated and s.normal then m.max_speed=s.normal end
+    if m and m.max_speed and s.accelerated and s.normal and abs(m.max_speed-s.accelerated)<.001 then m.max_speed=s.normal end
     s.normal,s.accelerated,s.untilStep=nil,nil,nil
 end
 function M.expire(R,st)
@@ -5348,7 +5528,10 @@ local function accelerate(e,s,p,now,len)
     local speed=e.motion.max_speed
     if not speed or speed<=0 or len>98 or len<7 or now<(s.recoverStep or 0) then return end
     s.normal=speed
-    s.accelerated=speed*(reverse and 1.32 or 1.22)
+    local record=s.R.roster and s.R.roster[e]
+    local ranged=M.profile(e) and M.profile(e).reach
+    local boost=ranged and (reverse and 1.10 or 1.06) or (reverse and 1.16 or 1.12)
+    s.accelerated=min(speed,record and record.walk or speed)*boost
     s.untilStep=now+min(.38,len/s.accelerated)
     s.recoverStep=now+.46
     e.motion.max_speed=s.accelerated
@@ -5402,7 +5585,8 @@ local function observe(list,s,now,kind)
             local prev=s.stamps[a]
             s.stamps[a]=ts
             if prev and ts>prev and now-ts<2 then
-                local wind=tonumber(a.hit_time) or tonumber(a.shoot_time) or (kind=="skill" and .65 or .3)
+                local wind=tonumber(a.cast_time) or tonumber(a.throw_time) or tonumber(a.hit_time)
+                    or tonumber(a.shoot_time) or (kind=="skill" and .36 or .3)
                 local release=ts+wind+.035
                 if s.R.trace and (kind=="skill" or idx>1) then
                     s.R.pack.trace.event(s.R,s.e,"ability-clock",nil,kind..idx.." cd="..tostring(a.cooldown))
@@ -5725,6 +5909,8 @@ local function ranged(e,s,p,f,d,pack,enemies,now,R)
     elseif d<inner+12 or (p.style=="runner" and d<inner+23) then
         back(e,s,f,enemies,now,band,reach-4)
         s.strike=nil
+    elseif p.style=="gunner" and d<=reach and ready(shot,now) then
+        s.reason="rifle-ready"
     elseif cast_window(e,s,now,pack,d,enemies) then
         return
     elseif released and d<band-9 then
@@ -5786,6 +5972,12 @@ local function melee(e,s,p,f,d,near,enemies,now)
     local allies=f.enemy and f.enemy.blockers
     local solo=type(allies)=="table" and #allies==1 and allies[1]==e.id
     if (style=="shield" and solo and hp>.5) or (style=="guard" and near>=2) then return end
+    if e.template_name=="hero_malik" and e.soldier and e.soldier.target_id then
+        -- A timestamp is not an impact. Keep the hammer in contact until
+        -- there is real damage and an actual counterattack to evade.
+        s.reason="hold-hammer"
+        return
+    end
     if (style=="cleave" or style=="burn") and near>=2 and hp>.55 then return end
     if style=="duel" and f.health.hp/f.health.hp_max<.25 then return end
     if style=="parry" and e.dodge and (e.dodge.active or e.dodge.counter_attack_pending) then return end
@@ -5912,6 +6104,21 @@ local function plan(e,p,game,R,enemies,now)
     if stunned(e) or e.health.ignore_damage or e.hero.disabled then s.reason="disabled" return end
     local hpRatio=e.health.hp/e.health.hp_max
     local pressed=p.reach and hpRatio<.53 and e.soldier and e.soldier.target_id
+    local job=R.jobs[e]
+    local berserker=p.style=="risk"
+    local parry=berserker and e.dodge and (e.dodge.active or e.dodge.counter_attack_pending)
+    local fearless=relic_ready(e,now)
+    s.fearless=fearless
+    if fearless then
+        s.healing,s.return_at,s.regroup,s.breakAt=nil,nil,nil,nil
+    end
+    local record=R.roster and R.roster[e]
+    if record and record.casting then
+        s.reason="cast-locked"
+        return
+    end
+    local winding=now<s.busy or casting(e,now,s)
+    if winding then s.reason="windup" return end
     if M.lane and not M.lane.valid(e,e.pos) and not e.in_cinematic and not rally.new
         and (e.motion.arrived~=false or pressed) and now>=(s.checkEdge or 0) then
         s.checkEdge=now+.35
@@ -5921,19 +6128,13 @@ local function plan(e,p,game,R,enemies,now)
             return
         end
     end
-    local job=R.jobs[e]
-    local berserker=p.style=="risk"
-    local parry=berserker and e.dodge and (e.dodge.active or e.dodge.counter_attack_pending)
-    local fearless=relic_ready(e,now)
-    s.fearless=fearless
-    if fearless then
-        s.healing,s.return_at,s.regroup,s.breakAt=nil,nil,nil,nil
-    end
-    local winding=now<s.busy or casting(e,now,s)
-    if R.pack.strike and not fearless and not (job and job.guard) and not parry and not (berserker and winding) and not rally.new and e.motion.arrived~=false
+    if R.pack.strike and not fearless and not (job and job.guard) and not parry and not rally.new and e.motion.arrived~=false
         and not e.in_cinematic then
         local threat,radius,remaining=R.pack.strike.danger(R,e,now)
-        if threat and not (s.dodgeUntil and now<s.dodgeUntil)
+        local canEscape=threat and ((radius+5-gap(e.pos,threat.pos))<=max(0,remaining-.04)*(e.motion.max_speed or 65)*1.12)
+        local hammerReady=e.template_name=="hero_malik" and e.soldier and e.soldier.target_id and
+            (not record or not record.close or now-record.close>1 or record.lastTarget~=e.soldier.target_id)
+        if threat and (p.reach or canEscape and not hammerReady or lethal_at(e,e.pos,enemies)) and not (s.dodgeUntil and now<s.dodgeUntil)
             and (not berserker or hpRatio<=p.low or lethal_at(e,e.pos,enemies))
             and (p.reach or hpRatio<p.resume or not (p.style=="shield" or p.style=="guard")) then
             local dest=math.max(radius+12,p.reach and p.min+12 or 0)
@@ -5947,12 +6148,13 @@ local function plan(e,p,game,R,enemies,now)
     end
     local archer,dist,outer,pressure,focused=R.pack.director.exposed(e,R,now)
     local crossfire=p.reach and (pressure>=3 or pressure>=2 and focused and hpRatio<.65)
-    if not pressed and not crossfire and winding then s.reason="windup" return end
     local walking=rally.new or (e.motion.arrived==false and not (e.soldier and e.soldier.target_id))
     if walking and not s.automatic then s.reason="player-move" return end
     if not walking then s.automatic,s.transfer=nil,nil end
     local j=R.jobs[e]
-    if j and j.guard then
+    if j and j.guard and (not (e.soldier and e.soldier.target_id)
+        or e.soldier.target_id==j.f.id or gap(e.pos,j.f.pos)<90
+        or j.eta and j.eta>gap(e.pos,j.point)/max(25,e.motion.max_speed or 60)) then
         s.reason,s.foe="last-line",j.f
         s.healing,s.return_at,s.dive,s.strike=nil,nil,nil,nil
         local engaged=e.soldier and e.soldier.target_id==j.f.id
@@ -5986,11 +6188,11 @@ local function plan(e,p,game,R,enemies,now)
     local abort=s.dive and (not f or f~=s.victim or pack>1 or stunned(f)
         or now>=s.dive or hp<.56 or lethal or lethal_at(e,s.last,enemies))
     local critical=pressed or crossfire or lethal or hp<=p.low or (burst>.11 and hp<min(.65,p.low+burst)) or (near>=3 and hp<p.low+.14)
-    -- A wall cannot wait for an entire wave to heal. Rejoin after one
-    -- short disengagement when neither end of the route is a lethal zone.
+    -- Rejoin only after real recovery. The old 2.4 s timeout could send
+    -- a tank back into the same group at a few percent HP.
     local rallyWall=e.template_name=="hero_malik" and (f or j) and not lethal
         and not lethal_at(e,s.home,enemies) and not marked and shooters<2
-        and s.breakAt and now-s.breakAt>=2.4 and burst==0
+        and s.breakAt and now-s.breakAt>=2.4 and burst==0 and hp>=.35
     if rallyWall or fearless then critical=false end
     if berserker and alive(blocked) and not lethal then
         if parry then s.reason="counter" return end
@@ -6095,7 +6297,6 @@ local function plan(e,p,game,R,enemies,now)
         end
         return
     end
-    local record=R.roster and R.roster[e]
     if not p.reach and alive(blocked) and blocked.enemy and not walking and not winding and
         (fearless or hp>p.resume) and now>=(s.cutAt or 0) and record and record.close and
         record.lastTarget==blocked.id and now-record.close<1.1 then
@@ -6116,7 +6317,7 @@ local function plan(e,p,game,R,enemies,now)
     end
     if not f then s.home=point(e.pos) s.dive,s.return_at=nil,nil return end
 
-    if p.style=="gunner" and d>=(p.reach or 200) and d<=360 and cast_window(e,s,now,pack,d,enemies) then return end
+    if p.style=="gunner" and d>(p.reach or 200) and d<=360 and cast_window(e,s,now,pack,d,enemies) then return end
     if s.evaded and now<s.evaded and not (j and j.urgent) and d>(p.reach or 52) then return end
     if s.return_at and now>=s.return_at and d>90 then s.return_at=nil end
     local press=not p.reach and j and gap(e.pos,j.f.pos)>38

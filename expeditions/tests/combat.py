@@ -50,7 +50,7 @@ M.start(R,st)
 assert(#sim.systems_on_update==3,"observer duplicated")
 for _,system in ipairs(sim.systems_on_update)do system:on_update(1/30,1,st)end
 M.tick(R,st)
-assert(R.roster[e].xp==38 and f.health.hp==85 and e.unit.damage_factor==.8)
+assert(R.roster[e].xp==38 and f.health.hp==85 and math.abs(e.unit.damage_factor-.836)<.00001)
 recovery.tick(R,st,1/30)
 -- Simulate native heal before the next engine hit. Test a real lethal deadline.
 f.health.hp=110

@@ -22,7 +22,7 @@ local profiles={
     hero_gerald  ={style="shield", low=.26, resume=.56, step=19},
     hero_rhodes  ={style="guard",  low=.24, resume=.55, step=16},
     hero_connor  ={style="risk",   low=.18, resume=.46, step=26},
-    hero_malik   ={style="cleave", low=.16, resume=.27, step=28},
+    hero_malik   ={style="cleave", low=.21, resume=.42, step=17},
     hero_oni     ={style="duel",   low=.30, resume=.58, step=24},
     hero_ignus   ={style="burn",   low=.35, resume=.64, step=30},
     hero_princess={style="parry",  low=.37, resume=.67, step=25},
@@ -42,7 +42,7 @@ local states
 -- change applied during the burst takes precedence.
 local function clear_step(e,s)
     local m=e.motion
-    if m and m.max_speed==s.accelerated and s.normal then m.max_speed=s.normal end
+    if m and m.max_speed and s.accelerated and s.normal and abs(m.max_speed-s.accelerated)<.001 then m.max_speed=s.normal end
     s.normal,s.accelerated,s.untilStep=nil,nil,nil
 end
 function M.expire(R,st)
@@ -63,7 +63,10 @@ local function accelerate(e,s,p,now,len)
     local speed=e.motion.max_speed
     if not speed or speed<=0 or len>98 or len<7 or now<(s.recoverStep or 0) then return end
     s.normal=speed
-    s.accelerated=speed*(reverse and 1.32 or 1.22)
+    local record=s.R.roster and s.R.roster[e]
+    local ranged=M.profile(e) and M.profile(e).reach
+    local boost=ranged and (reverse and 1.10 or 1.06) or (reverse and 1.16 or 1.12)
+    s.accelerated=min(speed,record and record.walk or speed)*boost
     s.untilStep=now+min(.38,len/s.accelerated)
     s.recoverStep=now+.46
     e.motion.max_speed=s.accelerated
@@ -117,7 +120,8 @@ local function observe(list,s,now,kind)
             local prev=s.stamps[a]
             s.stamps[a]=ts
             if prev and ts>prev and now-ts<2 then
-                local wind=tonumber(a.hit_time) or tonumber(a.shoot_time) or (kind=="skill" and .65 or .3)
+                local wind=tonumber(a.cast_time) or tonumber(a.throw_time) or tonumber(a.hit_time)
+                    or tonumber(a.shoot_time) or (kind=="skill" and .36 or .3)
                 local release=ts+wind+.035
                 if s.R.trace and (kind=="skill" or idx>1) then
                     s.R.pack.trace.event(s.R,s.e,"ability-clock",nil,kind..idx.." cd="..tostring(a.cooldown))
@@ -440,6 +444,8 @@ local function ranged(e,s,p,f,d,pack,enemies,now,R)
     elseif d<inner+12 or (p.style=="runner" and d<inner+23) then
         back(e,s,f,enemies,now,band,reach-4)
         s.strike=nil
+    elseif p.style=="gunner" and d<=reach and ready(shot,now) then
+        s.reason="rifle-ready"
     elseif cast_window(e,s,now,pack,d,enemies) then
         return
     elseif released and d<band-9 then
@@ -501,6 +507,12 @@ local function melee(e,s,p,f,d,near,enemies,now)
     local allies=f.enemy and f.enemy.blockers
     local solo=type(allies)=="table" and #allies==1 and allies[1]==e.id
     if (style=="shield" and solo and hp>.5) or (style=="guard" and near>=2) then return end
+    if e.template_name=="hero_malik" and e.soldier and e.soldier.target_id then
+        -- A timestamp is not an impact. Keep the hammer in contact until
+        -- there is real damage and an actual counterattack to evade.
+        s.reason="hold-hammer"
+        return
+    end
     if (style=="cleave" or style=="burn") and near>=2 and hp>.55 then return end
     if style=="duel" and f.health.hp/f.health.hp_max<.25 then return end
     if style=="parry" and e.dodge and (e.dodge.active or e.dodge.counter_attack_pending) then return end
@@ -627,6 +639,21 @@ local function plan(e,p,game,R,enemies,now)
     if stunned(e) or e.health.ignore_damage or e.hero.disabled then s.reason="disabled" return end
     local hpRatio=e.health.hp/e.health.hp_max
     local pressed=p.reach and hpRatio<.53 and e.soldier and e.soldier.target_id
+    local job=R.jobs[e]
+    local berserker=p.style=="risk"
+    local parry=berserker and e.dodge and (e.dodge.active or e.dodge.counter_attack_pending)
+    local fearless=relic_ready(e,now)
+    s.fearless=fearless
+    if fearless then
+        s.healing,s.return_at,s.regroup,s.breakAt=nil,nil,nil,nil
+    end
+    local record=R.roster and R.roster[e]
+    if record and record.casting then
+        s.reason="cast-locked"
+        return
+    end
+    local winding=now<s.busy or casting(e,now,s)
+    if winding then s.reason="windup" return end
     if M.lane and not M.lane.valid(e,e.pos) and not e.in_cinematic and not rally.new
         and (e.motion.arrived~=false or pressed) and now>=(s.checkEdge or 0) then
         s.checkEdge=now+.35
@@ -636,19 +663,13 @@ local function plan(e,p,game,R,enemies,now)
             return
         end
     end
-    local job=R.jobs[e]
-    local berserker=p.style=="risk"
-    local parry=berserker and e.dodge and (e.dodge.active or e.dodge.counter_attack_pending)
-    local fearless=relic_ready(e,now)
-    s.fearless=fearless
-    if fearless then
-        s.healing,s.return_at,s.regroup,s.breakAt=nil,nil,nil,nil
-    end
-    local winding=now<s.busy or casting(e,now,s)
-    if R.pack.strike and not fearless and not (job and job.guard) and not parry and not (berserker and winding) and not rally.new and e.motion.arrived~=false
+    if R.pack.strike and not fearless and not (job and job.guard) and not parry and not rally.new and e.motion.arrived~=false
         and not e.in_cinematic then
         local threat,radius,remaining=R.pack.strike.danger(R,e,now)
-        if threat and not (s.dodgeUntil and now<s.dodgeUntil)
+        local canEscape=threat and ((radius+5-gap(e.pos,threat.pos))<=max(0,remaining-.04)*(e.motion.max_speed or 65)*1.12)
+        local hammerReady=e.template_name=="hero_malik" and e.soldier and e.soldier.target_id and
+            (not record or not record.close or now-record.close>1 or record.lastTarget~=e.soldier.target_id)
+        if threat and (p.reach or canEscape and not hammerReady or lethal_at(e,e.pos,enemies)) and not (s.dodgeUntil and now<s.dodgeUntil)
             and (not berserker or hpRatio<=p.low or lethal_at(e,e.pos,enemies))
             and (p.reach or hpRatio<p.resume or not (p.style=="shield" or p.style=="guard")) then
             local dest=math.max(radius+12,p.reach and p.min+12 or 0)
@@ -662,12 +683,13 @@ local function plan(e,p,game,R,enemies,now)
     end
     local archer,dist,outer,pressure,focused=R.pack.director.exposed(e,R,now)
     local crossfire=p.reach and (pressure>=3 or pressure>=2 and focused and hpRatio<.65)
-    if not pressed and not crossfire and winding then s.reason="windup" return end
     local walking=rally.new or (e.motion.arrived==false and not (e.soldier and e.soldier.target_id))
     if walking and not s.automatic then s.reason="player-move" return end
     if not walking then s.automatic,s.transfer=nil,nil end
     local j=R.jobs[e]
-    if j and j.guard then
+    if j and j.guard and (not (e.soldier and e.soldier.target_id)
+        or e.soldier.target_id==j.f.id or gap(e.pos,j.f.pos)<90
+        or j.eta and j.eta>gap(e.pos,j.point)/max(25,e.motion.max_speed or 60)) then
         s.reason,s.foe="last-line",j.f
         s.healing,s.return_at,s.dive,s.strike=nil,nil,nil,nil
         local engaged=e.soldier and e.soldier.target_id==j.f.id
@@ -701,11 +723,11 @@ local function plan(e,p,game,R,enemies,now)
     local abort=s.dive and (not f or f~=s.victim or pack>1 or stunned(f)
         or now>=s.dive or hp<.56 or lethal or lethal_at(e,s.last,enemies))
     local critical=pressed or crossfire or lethal or hp<=p.low or (burst>.11 and hp<min(.65,p.low+burst)) or (near>=3 and hp<p.low+.14)
-    -- A wall cannot wait for an entire wave to heal. Rejoin after one
-    -- short disengagement when neither end of the route is a lethal zone.
+    -- Rejoin only after real recovery. The old 2.4 s timeout could send
+    -- a tank back into the same group at a few percent HP.
     local rallyWall=e.template_name=="hero_malik" and (f or j) and not lethal
         and not lethal_at(e,s.home,enemies) and not marked and shooters<2
-        and s.breakAt and now-s.breakAt>=2.4 and burst==0
+        and s.breakAt and now-s.breakAt>=2.4 and burst==0 and hp>=.35
     if rallyWall or fearless then critical=false end
     if berserker and alive(blocked) and not lethal then
         if parry then s.reason="counter" return end
@@ -810,7 +832,6 @@ local function plan(e,p,game,R,enemies,now)
         end
         return
     end
-    local record=R.roster and R.roster[e]
     if not p.reach and alive(blocked) and blocked.enemy and not walking and not winding and
         (fearless or hp>p.resume) and now>=(s.cutAt or 0) and record and record.close and
         record.lastTarget==blocked.id and now-record.close<1.1 then
@@ -831,7 +852,7 @@ local function plan(e,p,game,R,enemies,now)
     end
     if not f then s.home=point(e.pos) s.dive,s.return_at=nil,nil return end
 
-    if p.style=="gunner" and d>=(p.reach or 200) and d<=360 and cast_window(e,s,now,pack,d,enemies) then return end
+    if p.style=="gunner" and d>(p.reach or 200) and d<=360 and cast_window(e,s,now,pack,d,enemies) then return end
     if s.evaded and now<s.evaded and not (j and j.urgent) and d>(p.reach or 52) then return end
     if s.return_at and now>=s.return_at and d>90 then s.return_at=nil end
     local press=not p.reach and j and gap(e.pos,j.f.pos)>38
